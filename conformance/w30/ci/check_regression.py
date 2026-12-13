@@ -1,7 +1,8 @@
 """Compare a fresh W30 run against the committed baseline in results/summary.json.
 
-Fails (exit 1) when a library is missing, a case that passed in the baseline now
-fails, or a token the library produced no longer verifies the same way. Cases
+Fails (exit 1) when a library is missing, a group ran a different number of
+cases than the baseline (so skipped vectors cannot hide), a case that passed in
+the baseline now fails, or a token the library produced no longer verifies the same way. Cases
 that newly pass are reported but do not fail the run: update the baseline and
 the qualification report together when that happens.
 
@@ -22,6 +23,12 @@ def main(baseline_path, new_path):
             continue
         if n["version"] != b["version"]:
             notes.append(f"{lib}: version {b['version']} -> {n['version']}")
+        for group, counts in sorted(b["groups"].items()):
+            b_total = counts["pass"] + counts["fail"]
+            n_counts = n["groups"].get(group, {"pass": 0, "fail": 0})
+            n_total = n_counts["pass"] + n_counts["fail"]
+            if n_total != b_total:
+                problems.append(f"{lib}: group {group} ran {n_total} cases, baseline {b_total}")
         b_fail = {f["id"] for f in b["failures"]}
         n_fail = {f["id"]: f for f in n["failures"]}
         for cid in sorted(set(n_fail) - b_fail):

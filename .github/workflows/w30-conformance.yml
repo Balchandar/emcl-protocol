@@ -1,6 +1,7 @@
 # Re-runs the W30 JOSE library qualification harness whenever its code or pinned
 # library versions change, and weekly to catch upstream vector changes. Fails if any
-# case that passed in the committed baseline (results/summary.json) now fails.
+# case that passed in the committed baselines (results/summary.json and
+# results/primitives-summary.json) now fails, or if fewer cases ran.
 name: W30 conformance
 
 on:
@@ -61,8 +62,11 @@ jobs:
         env:
           MAVEN_ARGS: --strict-checksums
         run: ci/run_all.sh "$RUNNER_TEMP/wycheproof/testvectors_v1" venv/bin/python
-      - name: Compare with committed baseline
+      - name: Compare JOSE results with committed baseline
         run: venv/bin/python ci/check_regression.py results/summary.json out/summary.json
+      - name: Compare primitive results with committed baseline
+        if: success() || failure()
+        run: venv/bin/python ci/check_primitives.py prim/vectors.json results/primitives-summary.json out
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
