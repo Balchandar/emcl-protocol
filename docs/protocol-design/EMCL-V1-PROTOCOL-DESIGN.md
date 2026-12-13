@@ -5,6 +5,7 @@
 | Status | **Approved design (W1), 2026-12-13. Not yet frozen (gate G1 needs the formal model, W24a). Not implemented.** Decisions: [`DECISION-LOG.md`](DECISION-LOG.md). |
 | Date | 2026-12-10 |
 | Supersedes (when approved) | `spec/EMCL-v0.1.md`, `rfc/emcl-001.md` |
+| Normative envelope text | [`spec/EMCL-v1.0.md`](../../spec/EMCL-v1.0.md) (W2), with shared vectors in [`conformance/vectors/v1/`](../../conformance/vectors/v1/README.md). Where they disagree on the envelope, the spec wins. |
 | Companion documents | `ARCHITECTURE-DECISIONS.md` (rationale, alternatives, open decisions), `THREAT-MODEL.md`, `SECURITY-VALIDATION-PLAN.md`, `IMPLEMENTATION-DEPENDENCIES.md` |
 
 ## How to read this document
