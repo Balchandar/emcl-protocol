@@ -1,21 +1,21 @@
-# EMCL v1 Protocol Design (Proposed)
+# EMCL v1 Protocol Design
 
 | | |
 | --- | --- |
-| Status | **Draft for architectural review. Not approved. Not implemented.** |
+| Status | **Approved design (W1), 2026-12-13. Not yet frozen (gate G1 needs the formal model, W24a). Not implemented.** Decisions: [`DECISION-LOG.md`](DECISION-LOG.md). |
 | Date | 2026-12-10 |
 | Supersedes (when approved) | `spec/EMCL-v0.1.md`, `rfc/emcl-001.md` |
 | Companion documents | `ARCHITECTURE-DECISIONS.md` (rationale, alternatives, open decisions), `THREAT-MODEL.md`, `SECURITY-VALIDATION-PLAN.md`, `IMPLEMENTATION-DEPENDENCIES.md` |
 
 ## How to read this document
 
-The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHALL**, **SHALL NOT**, **SHOULD**, **SHOULD NOT**, **RECOMMENDED**, **MAY** and **OPTIONAL** are to be interpreted as in BCP 14 ([RFC 2119](https://www.rfc-editor.org/rfc/rfc2119), [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174)) when, and only when, they appear in capitals. They describe what the *proposed* protocol would require. They are not yet approved requirements.
+The key words **MUST**, **MUST NOT**, **REQUIRED**, **SHALL**, **SHALL NOT**, **SHOULD**, **SHOULD NOT**, **RECOMMENDED**, **MAY** and **OPTIONAL** are to be interpreted as in BCP 14 ([RFC 2119](https://www.rfc-editor.org/rfc/rfc2119), [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174)) when, and only when, they appear in capitals. They describe what the approved v1 design requires. The text is not frozen until gate G1.
 
 Three kinds of text appear:
 
 - **Normative text** uses the key words above.
 - **Implementation notes** are marked *Implementation note (non-normative)*. They are advice, not requirements.
-- **Open decisions** are marked with their ID (for example **[UD-2]**) and listed in `ARCHITECTURE-DECISIONS.md` §17. Values next to them are proposals.
+- **Decision markers** (for example **[UD-2]**) point to the decisions listed in `ARCHITECTURE-DECISIONS.md` §17. Their outcomes are recorded in [`DECISION-LOG.md`](DECISION-LOG.md); values next to UD-1, UD-2, UD-8, UD-9 and UD-13 are decided, and the rest are provisional defaults.
 
 Nothing in this document describes behaviour that exists in the repository today. The current code implements none of it (see `ARCHITECTURE-DECISIONS.md` §1).
 
@@ -363,6 +363,7 @@ Constraints:
 5. Every `epk`, `rpk`, `jti`, IV and ECDSA nonce MUST come from a CSPRNG ([RFC 4086](https://www.rfc-editor.org/rfc/rfc4086)) or, for ECDSA, deterministic generation ([RFC 6979](https://www.rfc-editor.org/rfc/rfc6979)). An ephemeral private key MUST NOT be reused.
 6. `zip` MUST NOT be used.
 7. Any comparison involving secret data or authentication tags MUST be constant-time.
+8. Implementations MUST enforce the header checks of §13.3 S1 and S2 (duplicate member names, the exact `crit` value, absence of `zip`, and the `alg`/`enc` allow-list) themselves, before passing a message to a JOSE library. W30 found that no tested library enforces all of them ([`W30-JOSE-LIBRARY-QUALIFICATION.md`](W30-JOSE-LIBRARY-QUALIFICATION.md) §4).
 
 *Implementation note (non-normative).* Because ECDH-ES derives a new content key for every message, each AES-GCM key encrypts exactly one plaintext. The 2^32-message random-IV limit of [NIST SP 800-38D](https://csrc.nist.gov/pubs/sp/800/38/d/final) does not constrain v1, unlike v0.1.
 

@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| Status | **Proposed. Not approved.** No work item has started. |
+| Status | **W1 and W30 complete (2026-12-13)**: see [`DECISION-LOG.md`](DECISION-LOG.md) and [`W30-JOSE-LIBRARY-QUALIFICATION.md`](W30-JOSE-LIBRARY-QUALIFICATION.md). The rest of this plan is accepted with the ADRs; no other item has started. |
 | Date | 2026-12-10 |
 | Input | Roadmap W1–W26 in `EMCL-security-gap-analysis.md` §14 (the assessment) |
 | Basis for changes | `ARCHITECTURE-DECISIONS.md`, `EMCL-V1-PROTOCOL-DESIGN.md` |
