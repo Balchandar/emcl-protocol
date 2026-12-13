@@ -1,0 +1,232 @@
+/*
+ * EMCL v1 symbolic model: end-to-end mode with a malicious gateway (W24a)
+ * =========================================================================
+ *
+ * Models design sec. 7, 13.3 (S15) and ADR-007 for mode "e2e", with the W2
+ * spec's refinement C10 (spec/EMCL-v1.0.md sec. 7.3): a tool behind a gateway
+ * skips the aud and ath checks and has no authenticated client, and instead
+ * checks tnt, dst == itself, its own JWE kid, the signature under the agent's
+ * registered key, and its own replay store.
+ *
+ * The gateway is the attacker (AT-8): it sees every envelope, can drop, delay,
+ * replay, reorder and re-route them, and can deliver anything to the tool. It
+ * has no tool keys. Tool signing and encryption keys reach the agent through a
+ * channel the gateway cannot alter (the tenant key authority, UD-15); the
+ * model takes this as an assumption (!ToolEncPub / !ToolSigPub facts).
+ *
+ * Same cryptographic abstractions as emcl_gateway.spthy (see formal/README.md).
+ *
+ * Mutation flags (each SHOULD produce a counterexample):
+ *   -DNO_TOOL_REPLAY   the tool keeps no replay store (relies on the gateway)
+ *   -DNO_TOOL_OWNER    the tool's key resolver does not check owner == iss
+ */
+
+theory EMCL_E2E
+begin
+
+builtins: signing, hashing
+
+functions: penc/3, pdec/3
+equations: pdec(penc(m, ad, pk(sk)), ad, sk) = m
+
+restriction ToolOnce:
+  "All T D #i #j. ToolInit(T, D) @ #i & ToolInit(T, D) @ #j ==> #i = #j"
+
+restriction RegistryUniqueKid:
+  "All T K A1 A2 p1 p2 #i #j.
+     RegKey(T, A1, K, p1) @ #i & RegKey(T, A2, K, p2) @ #j ==> #i = #j"
+
+restriction ReplayInsertIfAbsent:
+  "All x #i #j. ReplayInsert(x) @ #i & ReplayInsert(x) @ #j ==> #i = #j"
+
+/* Tool $D in tenant $T with its own encryption and signing keys. */
+rule Tool_Setup:
+    [ Fr(~xe), Fr(~xs) ]
+  --[ ToolInit($T, $D) ]->
+    [ !ToolEnc($T, $D, $EK, ~xe), !ToolEncPub($T, $D, $EK, pk(~xe))
+    , !ToolSig($T, $D, $SK, ~xs), !ToolSigPub($T, $D, $SK, pk(~xs))
+    , Out(<$T, $D, $EK, pk(~xe), $SK, pk(~xs)>) ]
+
+rule Agent_Register:
+    [ Fr(~ltk) ]
+  --[ RegKey($T, $A, $K, pk(~ltk)) ]->
+    [ !AgentLtk($T, $A, $K, ~ltk), Out(pk(~ltk)) ]
+
+rule Reveal_Agent_Key:
+    [ !AgentLtk($T, $A, $K, ltk) ] --[ RevAgent($T, $A) ]-> [ Out(ltk) ]
+
+rule Reveal_Tool_EncKey:
+    [ !ToolEnc($T, $D, $EK, x) ] --[ RevToolEnc($T, $D) ]-> [ Out(x) ]
+
+rule Reveal_Tool_SigKey:
+    [ !ToolSig($T, $D, $SK, x) ] --[ RevToolSig($T, $D) ]-> [ Out(x) ]
+
+/* Agent sends an e2e request through gateway $G to tool D. The JWE is
+   encrypted to the tool's key; aud names the gateway (design sec. 6.3). The
+   bearer token is the gateway's concern and is abstracted to its hash. */
+rule Agent_Send_Request:
+  let rpc  = <$m, $id, $n>
+      pt   = <$m, $id, $n, ~args>
+      emcl = <'1.0', $A, $K, $G, $T, ~jti, 'e2e', $D, rpc, pk(~r), $ath>
+      jh   = <'ECDH-ES', 'A256GCM', $EK, 'emcl-request', emcl>
+      ct   = penc(pt, jh, pkE)
+      jws  = <'ES256', $K, 'emcl+jws'>
+  in
+    [ !AgentLtk($T, $A, $K, ltk), !ToolEncPub($T, $D, $EK, pkE)
+    , Fr(~jti), Fr(~r), Fr(~args) ]
+  --[ AgentSendReq($T, $A, $G, $D, ~jti, $m, $id, $n, ~args, pk(~r)) ]->
+    [ Out(<jws, jh, ct, sign(<jws, jh, ct>, ltk)>)
+    , AgentExch($T, $A, $D, ~jti, h(<jws, jh, ct>), ~r, $id) ]
+
+/* Tool as e2e endpoint: S2, S4 (tnt only, C10), S5, S6, S8 (own store),
+   S9 as a tool (mode e2e, dst == self, own JWE kid), S10, S11, S12. */
+#ifdef NO_TOOL_OWNER
+rule Tool_Accept_Request:
+  let emcl = <'1.0', $A, $K, $G, $T, ~jti, 'e2e', $D, <m, $id, n>, pk(rk), ath>
+      jh   = <'ECDH-ES', 'A256GCM', $EK, 'emcl-request', emcl>
+      ct   = penc(<m, $id, n, args>, jh, pk(xe))
+      jws  = <'ES256', $K, 'emcl+jws'>
+  in
+    [ In(<jws, jh, ct, sign(<jws, jh, ct>, ltkA)>)
+    , !ToolEnc($T, $D, $EK, xe)
+    , !AgentLtk($T, $owner, $K, ltkA) ]
+  --[ ReplayInsert(<$D, $T, $A, ~jti>)
+    , ToolAcceptReq($T, $A, $G, $D, ~jti, m, $id, n, args, pk(rk)) ]->
+    [ ToolExch($T, $D, $A, ~jti, h(<jws, jh, ct>), pk(rk), $id) ]
+#endif
+#ifdef NO_TOOL_REPLAY
+rule Tool_Accept_Request:
+  let emcl = <'1.0', $A, $K, $G, $T, ~jti, 'e2e', $D, <m, $id, n>, pk(rk), ath>
+      jh   = <'ECDH-ES', 'A256GCM', $EK, 'emcl-request', emcl>
+      ct   = penc(<m, $id, n, args>, jh, pk(xe))
+      jws  = <'ES256', $K, 'emcl+jws'>
+  in
+    [ In(<jws, jh, ct, sign(<jws, jh, ct>, ltkA)>)
+    , !ToolEnc($T, $D, $EK, xe)
+    , !AgentLtk($T, $A, $K, ltkA) ]
+  --[ ToolAcceptReq($T, $A, $G, $D, ~jti, m, $id, n, args, pk(rk)) ]->
+    [ ToolExch($T, $D, $A, ~jti, h(<jws, jh, ct>), pk(rk), $id) ]
+#endif
+#ifdef not NO_TOOL_OWNER & not NO_TOOL_REPLAY
+rule Tool_Accept_Request:
+  let emcl = <'1.0', $A, $K, $G, $T, ~jti, 'e2e', $D, <m, $id, n>, pk(rk), ath>
+      jh   = <'ECDH-ES', 'A256GCM', $EK, 'emcl-request', emcl>
+      ct   = penc(<m, $id, n, args>, jh, pk(xe))   // S9 own kid, S10, S12 mirror
+      jws  = <'ES256', $K, 'emcl+jws'>             // S4(d): JWS kid == emcl.skid
+  in
+    [ In(<jws, jh, ct, sign(<jws, jh, ct>, ltkA)>) // S6
+    , !ToolEnc($T, $D, $EK, xe)                     // S4(a) tnt, S9 dst == self
+    , !AgentLtk($T, $A, $K, ltkA) ]                 // S5: (tnt, kid) owned by iss
+  --[ ReplayInsert(<$D, $T, $A, ~jti>)               // S8: the tool's own store
+    , ToolAcceptReq($T, $A, $G, $D, ~jti, m, $id, n, args, pk(rk)) ]->
+    [ ToolExch($T, $D, $A, ~jti, h(<jws, jh, ct>), pk(rk), $id) ]
+#endif
+
+/* Tool seals the final response to rpk and signs it (UD-17). */
+rule Tool_Send_Final:
+  let emclR = <'1.0', $D, $SK, $A, $T, ~jr, 'e2e', ~jti, rqh, 'zero', 'true', <'result', $id>>
+      jhR   = <'ECDH-ES', 'A256GCM', h(pk(rk)), 'emcl-response', emclR>
+      ctR   = penc(~res, jhR, pk(rk))
+      jwsR  = <'ES256', $SK, 'emcl+jws'>
+  in
+    [ ToolExch($T, $D, $A, ~jti, rqh, pk(rk), $id), !ToolSig($T, $D, $SK, xs), Fr(~jr), Fr(~res) ]
+  --[ ToolSendResp($T, $D, $A, ~jti, ~res), ToolUsesInput(~jti, $id, pk(rk)) ]->
+    [ Out(<jwsR, jhR, ctR, sign(<jwsR, jhR, ctR>, xs)>) ]
+
+/* Agent: A2-A9 with the tool as expected responder, its keys from the tenant
+   key authority, not from the gateway. */
+rule Agent_Accept_Final:
+  let emclR = <'1.0', $D, $SK, $A, $T, jr, 'e2e', jti, rqh, 'zero', 'true', <'result', id>>
+      jhR   = <'ECDH-ES', 'A256GCM', h(pk(r)), 'emcl-response', emclR>
+      ctR   = penc(res, jhR, pk(r))
+      jwsR  = <'ES256', $SK, 'emcl+jws'>
+  in
+    [ AgentExch($T, $A, $D, jti, rqh, r, id), !ToolSig($T, $D, $SK, xs)
+    , In(<jwsR, jhR, ctR, sign(<jwsR, jhR, ctR>, xs)>) ]
+  --[ AgentAcceptResp($T, $A, $D, jti, res) ]->
+    [ ]
+
+/* Proof-search tactic: solve signature and key goals first, and fresh-value
+   knowledge goals (jti, rpk, which the gateway echoes) last. Affects only the
+   order of the search, never soundness. */
+tactic: emcl
+presort: s
+prio:
+  regex "AgentLtk\("
+  regex "ToolSig\("
+  regex "sign\("
+  regex "!KU\( ~(ltk|xs|xe)"
+deprio:
+  regex "!KU\( ~"
+
+/* Tactic for secrecy lemmas: chase the secret and the keys that protect it. */
+tactic: emcl_secrecy
+presort: s
+prio:
+  regex "AgentLtk\("
+  regex "ToolSig\("
+  regex "ToolEnc\("
+  regex "ToolExch\("
+  regex "sign\("
+  regex "!KU\( ~(res|args|r|ltk|xs|xe)( |\.)"
+deprio:
+  regex "!KU\( (penc|h|pk)\("
+
+lemma tool_inputs_known [sources, heuristic={emcl}]:
+  "All jti id rpk #i. ToolUsesInput(jti, id, rpk) @ #i
+     ==> (Ex #j. KU(jti) @ #j & #j < #i)
+       & (Ex #j. KU(id) @ #j & #j < #i)
+       & (Ex #j. KU(rpk) @ #j & #j < #i)"
+
+lemma e2e_executable [heuristic={emcl}]:
+  exists-trace
+  "Ex T A D j res #i.
+       AgentAcceptResp(T, A, D, j, res) @ #i
+     & not (Ex T2 A2 #r. RevAgent(T2, A2) @ #r)
+     & not (Ex T2 D2 #r. RevToolEnc(T2, D2) @ #r)
+     & not (Ex T2 D2 #r. RevToolSig(T2, D2) @ #r)"
+
+/* TH-07, TH-25, TH-51, TB-6: with a malicious gateway, the tool accepts a
+   request as A only if A sent exactly that request to this tool in this tenant
+   (including the gateway A named in aud, which the tool does not check). */
+lemma e2e_request_agreement [heuristic={emcl}]:
+  "All T A G D j m id n args rpk #i.
+     ToolAcceptReq(T, A, G, D, j, m, id, n, args, rpk) @ #i
+     ==>
+       (Ex #k. AgentSendReq(T, A, G, D, j, m, id, n, args, rpk) @ #k & #k < #i)
+     | (Ex #r. RevAgent(T, A) @ #r)"
+
+/* TH-25: a malicious gateway cannot make the tool execute a request twice. */
+lemma e2e_request_injective [heuristic={emcl}]:
+  "All T A G D j m id n args rpk #i1 #i2.
+       ToolAcceptReq(T, A, G, D, j, m, id, n, args, rpk) @ #i1
+     & ToolAcceptReq(T, A, G, D, j, m, id, n, args, rpk) @ #i2
+     ==> #i1 = #i2"
+
+/* SO-1 against the gateway (TB-6): request arguments stay secret from a
+   malicious gateway unless the destination tool's encryption key leaks. */
+lemma e2e_request_secrecy [heuristic={emcl}]:
+  "All T A G D j m id n args rpk #i.
+       AgentSendReq(T, A, G, D, j, m, id, n, args, rpk) @ #i
+     ==> not (Ex #k. K(args) @ #k) | (Ex #r. RevToolEnc(T, D) @ #r)"
+
+/* Helper: the private part of an honest agent's rpk is never learned. */
+lemma e2e_rpk_private [reuse, heuristic={emcl}]:
+  "All T A G D j m id n args r #i.
+       AgentSendReq(T, A, G, D, j, m, id, n, args, pk(r)) @ #i
+     ==> not (Ex #k. K(r) @ #k)"
+
+/* Responses stay secret from a malicious gateway. */
+lemma e2e_response_secrecy [heuristic={emcl_secrecy}]:
+  "All T D A j res #i.
+       ToolSendResp(T, D, A, j, res) @ #i
+     ==> not (Ex #k. K(res) @ #k) | (Ex #r. RevAgent(T, A) @ #r)"
+
+/* A malicious gateway cannot forge or substitute a tool response. */
+lemma e2e_response_agreement [heuristic={emcl}]:
+  "All T A D j res #i.
+     AgentAcceptResp(T, A, D, j, res) @ #i
+     ==> (Ex #k. ToolSendResp(T, D, A, j, res) @ #k & #k < #i)
+       | (Ex #r. RevToolSig(T, D) @ #r)"
+
+end
