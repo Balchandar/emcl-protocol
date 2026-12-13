@@ -36,9 +36,16 @@ prove_one() {
   if [ "$rc" = 124 ]; then res="$lemma: TIMEOUT after ${timeout_s}s"; fi
   [ -n "$res" ] || res="$lemma: ERROR (exit $rc, see $log)"
   printf '%-70s sources: %-20s %4ss\n' "$res" "${typing:-?}" "$((end - start))"
+  # Fail unless both the lemma and the sources lemma verified.
+  [[ "$res" == *": verified ("* && "$typing" == verified* ]]
 }
 export -f prove_one
 export theory timeout_s tamarin outdir tag sources
 export FLAGS_STR="${flags[*]:-}"
 
-printf '%s\n' $lemmas | xargs -P "$jobs" -I{} bash -c 'flags=($FLAGS_STR); prove_one "$@"' _ {}
+status=0
+printf '%s\n' $lemmas | xargs -P "$jobs" -I{} bash -c 'flags=($FLAGS_STR); prove_one "$@"' _ {} || status=1
+if [ "$status" -ne 0 ]; then
+  echo "FAIL: at least one lemma did not verify (logs in $outdir)" >&2
+fi
+exit "$status"

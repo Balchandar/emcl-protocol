@@ -35,7 +35,7 @@ formal/run.sh formal/emcl_e2e.spthy          # about 1 minute
 formal/mutations.sh                          # about 3 minutes
 ```
 
-`run.sh` takes `TIMEOUT` (seconds per lemma, default 600) and `JOBS` (parallel prover runs, default 2). Each prover run uses up to about 3 GB of memory. Logs go to `formal/out/`.
+`run.sh` and `mutations.sh` exit non-zero if any lemma or mutation does not give its expected result. `run.sh` takes `TIMEOUT` (seconds per lemma, default 600) and `JOBS` (parallel prover runs, default 2). Each prover run uses up to about 3 GB of memory. Logs go to `formal/out/`.
 
 To prove one lemma or to explore a proof interactively:
 
@@ -56,10 +56,10 @@ tamarin-prover -DNO_OWNER_CHECK --prove=request_agreement --prove=gateway_inputs
 
 | Flag | Check removed | Lemma | Expected | Result |
 | --- | --- | --- | --- | --- |
-| `NO_OWNER_CHECK` | S5: registry owner of `(tnt, kid)` = `emcl.iss` | `request_agreement` | attack | falsified (13 steps) |
-| `NO_CLIENTID` | S4(b): token `client_id` = `emcl.iss` | `token_issued_for_iss` | attack | falsified (13 steps) |
-| `NO_MIRROR` | S12: plaintext matches the `rpc` mirror | `authorized_equals_forwarded` | attack | falsified (14 steps) |
-| `NO_RQH` | A5: response `rqh` = stored request hash | `rqh_mutation_witness` (exists-trace) | attack trace found | verified (31 steps) |
+| `NO_OWNER_CHECK` | S5: registry owner of `(tnt, kid)` = `emcl.iss` | `request_agreement` | attack | falsified (14 steps) |
+| `NO_CLIENTID` | S4(b): token `client_id` = `emcl.iss` | `token_issued_for_iss` | attack | falsified (14 steps) |
+| `NO_MIRROR` | S12: plaintext matches the `rpc` mirror | `authorized_equals_forwarded` | attack | falsified (15 steps) |
+| `NO_RQH` | A5: response `rqh` = stored request hash | `rqh_mutation_witness` (exists-trace) | attack trace found | verified (32 steps) |
 | `NO_RQH` | same | `response_bound_unless_agent_compromised` | still holds | verified (34 steps) |
 | `NO_TOOL_OWNER` (e2e) | Tool S5: owner = `iss` | `e2e_request_agreement` | attack | falsified (10 steps) |
 | `NO_TOOL_REPLAY` (e2e) | Tool S8: the tool's own replay store | `e2e_request_injective` | attack | falsified (12 steps) |
@@ -80,7 +80,9 @@ Attacker: full control of the agent-gateway network with **no TLS**, so every be
 | `replay_slot_owned` | Nobody but A can occupy a replay-store entry under A's identity, so a malicious agent cannot burn A's `jti`. | TH-27 |
 | `clientid_equals_iss` | The accepted `emcl.iss` equals the token's `client_id`. | Design §10.3 |
 | `token_issued_for_iss` | The accepted `iss` holds a token the IdP issued to that client, for that tenant and gateway, unless the IdP is compromised. | TH-02, TH-60 |
-| `authorized_equals_forwarded` | The method and target authorized (S13) are the ones forwarded (S14), even for a malicious agent. | TH-12 |
+| `authorized_equals_forwarded` | The method, target and destination authorized (S13) are the ones forwarded (S14), even for a malicious agent. | TH-12 |
+| `forward_to_registered_destination` | The gateway forwards only to a destination registered in the request's tenant (S9). | TH-62 |
+| `destination_agreement` | The destination routed to is the `dst` the agent signed, unless the agent's key leaked. | TH-10, TH-62 |
 | `request_secrecy` | Request arguments stay secret unless that tenant's gateway encryption key leaks. Agent or IdP compromise does not matter. | SO-1; TH-40, TH-41 |
 | `rpk_private` | Helper: an honest agent's `rpk` private key is never learned. | |
 | `response_secrecy` | A response to an honest agent stays secret unless that agent's signing key leaks (the attacker could then substitute `rpk`). Gateway key compromise does not matter. | TH-32, TH-34 |

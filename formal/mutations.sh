@@ -31,7 +31,13 @@ run_case() {
   srcres=$(grep -E "^  $src \(" "$log" | tail -1 | sed -E 's/.*: //')
   ok=NO; [[ "$res" == *": $expected"* ]] && ok=yes
   printf '%-15s %-70s sources: %-20s as expected: %s\n' "$flag" "${res:-TIMEOUT or error, see $log}" "${srcres:-?}" "$ok"
+  [[ "$ok" == yes && "$srcres" == verified* ]]
 }
 export -f run_case
 export outdir timeout_s tamarin here
-printf '%s\n' "${cases[@]}" | xargs -P "${JOBS:-3}" -I{} bash -c 'run_case "$1"' _ {}
+status=0
+printf '%s\n' "${cases[@]}" | xargs -P "${JOBS:-3}" -I{} bash -c 'run_case "$1"' _ {} || status=1
+if [ "$status" -ne 0 ]; then
+  echo "FAIL: at least one mutation did not give its expected result (logs in $outdir)" >&2
+fi
+exit "$status"

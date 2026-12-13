@@ -99,6 +99,13 @@ rule Gateway_Setup:
     , !GwSig($T, $G, $SK, ~xs), !GwSigPub($T, $G, $SK, pk(~xs))
     , Out(<$T, $G, $EK, pk(~xe), $SK, pk(~xs)>) ]
 
+/* Tool registry (sec. 13.3 S9, sec. 17.4): destination $D exists in tenant $T
+   with mode "gateway". The agent names any dst; the gateway checks it here. */
+rule Destination_Register:
+    [ ]
+  --[ DstReg($T, $D) ]->
+    [ !Dst($T, $D) ]
+
 /* Agent $A (its OAuth client_id) registers signing key $K in tenant $T. */
 rule Agent_Register:
     [ Fr(~ltk) ]
@@ -153,6 +160,7 @@ rule Agent_Send_Request:
     [ !AgentLtk($T, $A, $K, ltk), !Token($A, $T, $G, ~tok), !GwEncPub($T, $G, $EK, pkE)
     , Fr(~jti), Fr(~r), Fr(~args) ]
   --[ AgentSendReq($T, $A, $G, ~jti, $m, $id, $n, ~args, pk(~r))
+    , AgentSendDst($T, $A, $G, ~jti, $dst)
     ]->
     [ Out(<~tok, jws, jh, ct, sig>)
     , AgentExch($T, $A, $G, ~jti, h(<jws, jh, ct>), ~r, $id, 'zero') ]
@@ -163,7 +171,7 @@ rule Agent_Send_Request:
 
 #ifdef NO_OWNER_CHECK
 rule Gateway_Accept_Request:
-  let emcl  = <'1.0', $cid, $K, $G, $T, ~jti, 'gateway', dst, <m, $id, n>, pk(rk), h(tok)>
+  let emcl  = <'1.0', $cid, $K, $G, $T, ~jti, 'gateway', $dst, <m, $id, n>, pk(rk), h(tok)>
       jh    = <'ECDH-ES', 'A256GCM', $EK, 'emcl-request', emcl>
       ct    = penc(<m, $id, n, args>, jh, pk(xe))  // S10, S12
       jws   = <'ES256', $K, 'emcl+jws'>                      // S4: JWS kid == emcl.skid
@@ -171,20 +179,22 @@ rule Gateway_Accept_Request:
     [ In(<tok, jws, jh, ct, sign(<jws, jh, ct>, ltkA)>)     // S6: signature verifies under pk(ltkA)
     , !TokenValid($cid, $T, $G, tok)                          // S3: valid token; client_id, tenant, aud
     , !GwEnc($T, $G, $EK, xe)                                  // S9: JWE kid is this tenant's key
+    , !Dst($T, $dst)                                          // S9: dst exists in this tenant
     , !AgentLtk($T, $owner, $K, ltkA)                       // S5: key in tenant, owner == iss
     ]
   --[ ReplayInsert(<$G, $T, $cid, ~jti>)                                  // S8: (tnt, iss, jti) per receiver
     , GwAcceptReq($T, $cid, $G, ~jti, m, $id, n, args, pk(rk))
+    , GwRoute($T, $cid, $G, ~jti, $dst)
     , GwTokenClient($T, $cid, $cid)
-    , GwAuthorize($T, $G, ~jti, m, n)                          // S13 decides on header values
-    , GwForward($T, $G, ~jti, m, n)                      // S14 forwards plaintext values
+    , GwAuthorize($T, $G, ~jti, m, n, $dst)                          // S13 decides on header values
+    , GwForward($T, $G, ~jti, m, n, $dst)                      // S14 forwards plaintext values
     ]->
     [ GwExch($T, $G, $cid, ~jti, h(<jws, jh, ct>), pk(rk), $id, m, n, args, 'zero') ]
 
 #endif
 #ifdef NO_MIRROR
 rule Gateway_Accept_Request:
-  let emcl  = <'1.0', $cid, $K, $G, $T, ~jti, 'gateway', dst, <m, $id, n>, pk(rk), h(tok)>
+  let emcl  = <'1.0', $cid, $K, $G, $T, ~jti, 'gateway', $dst, <m, $id, n>, pk(rk), h(tok)>
       jh    = <'ECDH-ES', 'A256GCM', $EK, 'emcl-request', emcl>
       ct    = penc(<pm, $id, pn, args>, jh, pk(xe))  // S10, S12
       jws   = <'ES256', $K, 'emcl+jws'>                      // S4: JWS kid == emcl.skid
@@ -192,20 +202,22 @@ rule Gateway_Accept_Request:
     [ In(<tok, jws, jh, ct, sign(<jws, jh, ct>, ltkA)>)     // S6: signature verifies under pk(ltkA)
     , !TokenValid($cid, $T, $G, tok)                          // S3: valid token; client_id, tenant, aud
     , !GwEnc($T, $G, $EK, xe)                                  // S9: JWE kid is this tenant's key
+    , !Dst($T, $dst)                                          // S9: dst exists in this tenant
     , !AgentLtk($T, $cid, $K, ltkA)                       // S5: key in tenant, owner == iss
     ]
   --[ ReplayInsert(<$G, $T, $cid, ~jti>)                                  // S8: (tnt, iss, jti) per receiver
     , GwAcceptReq($T, $cid, $G, ~jti, m, $id, n, args, pk(rk))
+    , GwRoute($T, $cid, $G, ~jti, $dst)
     , GwTokenClient($T, $cid, $cid)
-    , GwAuthorize($T, $G, ~jti, m, n)                          // S13 decides on header values
-    , GwForward($T, $G, ~jti, pm, pn)                      // S14 forwards plaintext values
+    , GwAuthorize($T, $G, ~jti, m, n, $dst)                          // S13 decides on header values
+    , GwForward($T, $G, ~jti, pm, pn, $dst)                      // S14 forwards plaintext values
     ]->
     [ GwExch($T, $G, $cid, ~jti, h(<jws, jh, ct>), pk(rk), $id, m, n, args, 'zero') ]
 
 #endif
 #ifdef NO_CLIENTID
 rule Gateway_Accept_Request:
-  let emcl  = <'1.0', $A, $K, $G, $T, ~jti, 'gateway', dst, <m, $id, n>, pk(rk), h(tok)>
+  let emcl  = <'1.0', $A, $K, $G, $T, ~jti, 'gateway', $dst, <m, $id, n>, pk(rk), h(tok)>
       jh    = <'ECDH-ES', 'A256GCM', $EK, 'emcl-request', emcl>
       ct    = penc(<m, $id, n, args>, jh, pk(xe))  // S10, S12
       jws   = <'ES256', $K, 'emcl+jws'>                      // S4: JWS kid == emcl.skid
@@ -213,20 +225,22 @@ rule Gateway_Accept_Request:
     [ In(<tok, jws, jh, ct, sign(<jws, jh, ct>, ltkA)>)     // S6: signature verifies under pk(ltkA)
     , !TokenValid($cid, $T, $G, tok)                          // S3: valid token; client_id, tenant, aud
     , !GwEnc($T, $G, $EK, xe)                                  // S9: JWE kid is this tenant's key
+    , !Dst($T, $dst)                                          // S9: dst exists in this tenant
     , !AgentLtk($T, $A, $K, ltkA)                       // S5: key in tenant, owner == iss
     ]
   --[ ReplayInsert(<$G, $T, $A, ~jti>)                                  // S8: (tnt, iss, jti) per receiver
     , GwAcceptReq($T, $A, $G, ~jti, m, $id, n, args, pk(rk))
+    , GwRoute($T, $A, $G, ~jti, $dst)
     , GwTokenClient($T, $A, $cid)
-    , GwAuthorize($T, $G, ~jti, m, n)                          // S13 decides on header values
-    , GwForward($T, $G, ~jti, m, n)                      // S14 forwards plaintext values
+    , GwAuthorize($T, $G, ~jti, m, n, $dst)                          // S13 decides on header values
+    , GwForward($T, $G, ~jti, m, n, $dst)                      // S14 forwards plaintext values
     ]->
     [ GwExch($T, $G, $A, ~jti, h(<jws, jh, ct>), pk(rk), $id, m, n, args, 'zero') ]
 
 #endif
 #ifdef not NO_OWNER_CHECK & not NO_MIRROR & not NO_CLIENTID
 rule Gateway_Accept_Request:
-  let emcl  = <'1.0', $cid, $K, $G, $T, ~jti, 'gateway', dst, <m, $id, n>, pk(rk), h(tok)>
+  let emcl  = <'1.0', $cid, $K, $G, $T, ~jti, 'gateway', $dst, <m, $id, n>, pk(rk), h(tok)>
       jh    = <'ECDH-ES', 'A256GCM', $EK, 'emcl-request', emcl>
       ct    = penc(<m, $id, n, args>, jh, pk(xe))  // S10, S12
       jws   = <'ES256', $K, 'emcl+jws'>                      // S4: JWS kid == emcl.skid
@@ -234,13 +248,15 @@ rule Gateway_Accept_Request:
     [ In(<tok, jws, jh, ct, sign(<jws, jh, ct>, ltkA)>)     // S6: signature verifies under pk(ltkA)
     , !TokenValid($cid, $T, $G, tok)                          // S3: valid token; client_id, tenant, aud
     , !GwEnc($T, $G, $EK, xe)                                  // S9: JWE kid is this tenant's key
+    , !Dst($T, $dst)                                          // S9: dst exists in this tenant
     , !AgentLtk($T, $cid, $K, ltkA)                       // S5: key in tenant, owner == iss
     ]
   --[ ReplayInsert(<$G, $T, $cid, ~jti>)                                  // S8: (tnt, iss, jti) per receiver
     , GwAcceptReq($T, $cid, $G, ~jti, m, $id, n, args, pk(rk))
+    , GwRoute($T, $cid, $G, ~jti, $dst)
     , GwTokenClient($T, $cid, $cid)
-    , GwAuthorize($T, $G, ~jti, m, n)                          // S13 decides on header values
-    , GwForward($T, $G, ~jti, m, n)                      // S14 forwards plaintext values
+    , GwAuthorize($T, $G, ~jti, m, n, $dst)                          // S13 decides on header values
+    , GwForward($T, $G, ~jti, m, n, $dst)                      // S14 forwards plaintext values
     ]->
     [ GwExch($T, $G, $cid, ~jti, h(<jws, jh, ct>), pk(rk), $id, m, n, args, 'zero') ]
 
@@ -445,12 +461,25 @@ lemma token_issued_for_iss [heuristic={emcl}]:
      GwAcceptReq(T, A, G, j, m, id, n, args, rpk) @ #i
      ==> (Ex #t. TokIssued(A, T, G) @ #t & #t < #i) | (Ex #r. RevIdP() @ #r)"
 
-/* S12 before S13 (TH-12): the method and target that were authorized are the
-   ones that are forwarded, even for a malicious agent. */
+/* S12 before S13 (TH-12): the method, target and destination that were
+   authorized are the ones that are forwarded, even for a malicious agent. */
 lemma authorized_equals_forwarded [heuristic={emcl}]:
-  "All T G j m n m2 n2 #i #k.
-       GwAuthorize(T, G, j, m, n) @ #i & GwForward(T, G, j, m2, n2) @ #k & #i = #k
-     ==> m = m2 & n = n2"
+  "All T G j m n d m2 n2 d2 #i #k.
+       GwAuthorize(T, G, j, m, n, d) @ #i & GwForward(T, G, j, m2, n2, d2) @ #k & #i = #k
+     ==> m = m2 & n = n2 & d = d2"
+
+/* S9, TH-62: the gateway forwards only to a destination registered in the
+   request's tenant, and it is the destination the agent named (dst is signed
+   and in the AAD), unless the agent's key leaked. */
+lemma forward_to_registered_destination [heuristic={emcl}]:
+  "All T G j m n d #f.
+     GwForward(T, G, j, m, n, d) @ #f ==> (Ex #r. DstReg(T, d) @ #r & #r < #f)"
+
+lemma destination_agreement [heuristic={emcl}]:
+  "All T A G j d #i.
+     GwRoute(T, A, G, j, d) @ #i
+     ==> (Ex #k. AgentSendDst(T, A, G, j, d) @ #k & #k < #i)
+       | (Ex #r. RevAgent(T, A) @ #r)"
 
 /* ------------------------------------------------------------------------- */
 /* Confidentiality                                                            */
