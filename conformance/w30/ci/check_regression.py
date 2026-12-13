@@ -25,8 +25,8 @@ def main(baseline_path, new_path):
             notes.append(f"{lib}: version {b['version']} -> {n['version']}")
         for group, counts in sorted(b["groups"].items()):
             b_total = counts["pass"] + counts["fail"]
-            n_counts = n["groups"].get(group, {"pass": 0, "fail": 0})
-            n_total = n_counts["pass"] + n_counts["fail"]
+            n_counts = n["groups"].get(group)
+            n_total = n_counts["pass"] + n_counts["fail"] if n_counts else 0
             if n_total != b_total:
                 problems.append(f"{lib}: group {group} ran {n_total} cases, baseline {b_total}")
         b_fail = {f["id"] for f in b["failures"]}

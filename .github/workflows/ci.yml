@@ -56,7 +56,7 @@ jobs:
           .venv/bin/pip install --require-hashes --no-deps -r requirements/dev.txt
       - name: Bandit (fails on high severity)
         run: |
-          .venv/bin/bandit -c pyproject.toml -r . --severity-level all --format txt
+          .venv/bin/bandit -c pyproject.toml -r . --severity-level all --format txt --exit-zero
           .venv/bin/bandit -c pyproject.toml -r . --severity-level high --quiet
 
   dependencies:
