@@ -60,6 +60,27 @@ and forwards clean JSON-RPC calls to actual tools.
 
 ---
 
+## 🛠️ Development and CI
+
+Dependencies are pinned with hashes (see [`requirements/`](requirements/README.md)).
+
+```sh
+python -m venv .venv
+.venv/bin/pip install --require-hashes --no-deps -r requirements/runtime.txt -r requirements/dev.txt
+.venv/bin/pytest
+```
+
+CI (`.github/workflows/`) runs on every pull request: tests on Python 3.11 to 3.13, Bandit and
+CodeQL (SAST), pip-audit, OSV-Scanner and dependency review, a container image build with a
+vulnerability scan, and SPDX/CycloneDX SBOMs. Changes to `conformance/w30/` re-run the JOSE
+library qualification harness against its committed baseline. The `CI OK` job is the single
+check to require in branch protection.
+
+The `Dockerfile` packages the v0.1 reference gateway for testing only: it still uses the
+hardcoded demo keys in `keys.py`.
+
+---
+
 ## 📚 Specification
 
 See [`spec/EMCL-v0.1.md`](spec/EMCL-v0.1.md) for:

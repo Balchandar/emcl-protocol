@@ -1,0 +1,30 @@
+# Keeps every pin current: Python lockfiles (regenerated with hashes from the .in files),
+# GitHub Actions SHAs, the base image digest, and the W30 harness libraries.
+# W30 library bumps re-run the qualification harness (w30-conformance.yml) before merge.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /requirements
+    schedule: { interval: weekly }
+    groups:
+      python: { patterns: ["*"] }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      actions: { patterns: ["*"] }
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: pip
+    directory: /conformance/w30
+    schedule: { interval: weekly }
+  - package-ecosystem: npm
+    directory: /conformance/w30/ts
+    schedule: { interval: weekly }
+  - package-ecosystem: gomod
+    directories: ["/conformance/w30/go/gojose", "/conformance/w30/go/jwx"]
+    schedule: { interval: weekly }
+  - package-ecosystem: maven
+    directory: /conformance/w30/java
+    schedule: { interval: weekly }
