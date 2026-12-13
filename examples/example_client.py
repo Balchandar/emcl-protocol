@@ -38,7 +38,7 @@ def main():
         "Authorization": "Bearer test.jwt.token",
         "Content-Type": "application/json"
     }
-    r = requests.post("http://localhost:8000/emcl-call", json=payload, headers=headers)
+    r = requests.post("http://localhost:8000/emcl-call", json=payload, headers=headers, timeout=10)
     print("Response:", r.text)
 
 if __name__ == "__main__":

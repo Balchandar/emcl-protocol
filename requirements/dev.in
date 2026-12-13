@@ -1,0 +1,5 @@
+# Test and static-analysis tools used by CI.
+-c runtime.txt
+pytest
+bandit[toml]
+pip-audit

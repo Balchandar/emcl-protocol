@@ -1,0 +1,6 @@
+# Runtime dependencies of the v0.1 reference gateway and examples.
+# pycryptodome (not the abandoned pycrypto) provides the `Crypto` namespace (V15).
+flask
+gunicorn
+pycryptodome
+requests

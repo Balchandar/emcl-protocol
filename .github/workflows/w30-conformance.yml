@@ -1,0 +1,70 @@
+# Re-runs the W30 JOSE library qualification harness whenever its code or pinned
+# library versions change, and weekly to catch upstream vector changes. Fails if any
+# case that passed in the committed baseline (results/summary.json) now fails.
+name: W30 conformance
+
+on:
+  pull_request:
+    paths:
+      - "conformance/w30/**"
+      - ".github/workflows/w30-conformance.yml"
+  push:
+    branches: [main]
+    paths:
+      - "conformance/w30/**"
+      - ".github/workflows/w30-conformance.yml"
+  schedule:
+    - cron: "41 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  WYCHEPROOF_COMMIT: c0cfeee0654850a5f407628a00381e6e685227cd
+
+jobs:
+  harness:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: conformance/w30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch Wycheproof vectors at the qualified commit
+        working-directory: ${{ runner.temp }}
+        run: |
+          git init -q wycheproof
+          git -C wycheproof fetch -q --depth 1 https://github.com/C2SP/wycheproof.git "$WYCHEPROOF_COMMIT"
+          git -C wycheproof checkout -q FETCH_HEAD
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: conformance/w30/go/jwx/go.mod
+          cache: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install pinned Python libraries (hash-checked)
+        run: |
+          python -m venv venv
+          venv/bin/pip install --require-hashes --no-deps -r requirements.txt
+      - name: Run all harnesses
+        env:
+          MAVEN_ARGS: --strict-checksums
+        run: ci/run_all.sh "$RUNNER_TEMP/wycheproof/testvectors_v1" venv/bin/python
+      - name: Compare with committed baseline
+        run: venv/bin/python ci/check_regression.py results/summary.json out/summary.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: w30-results
+          path: conformance/w30/out/
