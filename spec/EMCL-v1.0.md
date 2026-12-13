@@ -376,6 +376,8 @@ The request's `jti`. Syntax `b64u16`.
 
 `BASE64URL(SHA-256(ASCII(protected || "." || payload)))` of the request envelope, using `protected` and `payload` exactly as the responder received them. Syntax `b64u32`. It hashes the JWS signing input rather than the signature because ECDSA signatures are malleable ([ADR-005](../docs/protocol-design/ARCHITECTURE-DECISIONS.md#adr-005-response-protection-and-request-response-binding)).
 
+*Note (non-normative).* While the agent's signing key is secret, the per-request `rpk` alone already binds a response to its request. `rqh` adds that binding after the agent's signing key has leaked, when an attacker could sign a different request that reuses a captured `rpk`. The formal model (W24a) proves both cases.
+
 #### 5.4.3 `seq`
 
 Integer from 0 to 2^31 − 1: the 0-based position of this message in the exchange. The first response-class message has `seq` 0 and each later one adds 1.
@@ -457,6 +459,8 @@ In `e2e` mode two parties verify the same envelope:
 
 1. The **gateway** runs S1, S2, S4 to S9, then authorizes on the verified header (`iss`, `tnt`, `dst`, `rpc.m`, `rpc.n`), then forwards the envelope bytes unchanged. It does not decrypt and does not run S10 to S12.
 2. The **tool** runs S1, S2, S4 (without the `aud` and `ath` checks and without a client check unless it has an authenticated client), S5 to S8 with its own key resolver and its own replay store, S9 as a tool, then S10 to S12, then its own policy.
+3. The tool MUST NOT skip the S5 owner check (the key is owned by `iss`) or its own S8 replay check. Without `aud` and `ath`, those two checks are what give the tool agreement on the request; the formal model (W24a) finds an attack if either is removed.
+4. Nothing in the envelope proves that a gateway authorized it. A tool in `e2e` mode MUST therefore either accept envelopes only over its authenticated channel from the gateway (design §10.6), or apply its own authorization before executing the request.
 
 ### 7.4 What the receiver delivers
 
@@ -620,6 +624,7 @@ Reviewers and the formal model (W24a) should check these. Each tightens or clari
 | C14 | Responses: `rpc.k` must agree with `fin`; response `exp - iat` ≤ 300. | §7.2 |
 | C15 | Codes -33004 to -33099 not listed are reserved; an unknown code is non-retryable. | §14.3 |
 | C16 | v0.1 envelopes are detected by `params_encrypted`, `sig` or `keyId` with no `protected` member. | §19.1 named the members but not the test |
+| C17 | A tool in `e2e` mode MUST keep the S5 owner check and its own S8 replay store, and MUST accept envelopes only over its authenticated gateway channel or else authorize requests itself (§7.3). Added after the W24a formal model. | §13.3 S15 |
 
 ---
 
