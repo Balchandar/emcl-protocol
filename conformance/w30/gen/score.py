@@ -64,7 +64,7 @@ for f in sorted(glob.glob(sys.argv[2] + "/*.json")):
     infos = {}
     for r in d["results"]:
         c = cases[r["id"]]
-        ok = c["expect"] == "either" or r["result"] == c["expect"]
+        ok = r["result"] in ("accept", "reject") if c["expect"] == "either" else r["result"] == c["expect"]
         if c["expect"] == "either":
             infos[r["id"]] = r["result"]
         per[c["group"]][0 if ok else 1] += 1
