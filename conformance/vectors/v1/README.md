@@ -4,7 +4,7 @@ Vectors for [`spec/EMCL-v1.0.md`](../../../spec/EMCL-v1.0.md) §11. Every implem
 
 | File | What it is |
 | --- | --- |
-| `vectors.json` | The vectors: 138 cases, 143 envelope steps |
+| `vectors.json` | The vectors: 141 cases, 146 envelope steps |
 | `gen.py` | Deterministic generator. `python3 gen.py vectors.json` reproduces the file byte for byte. |
 | `emcl_ref.py` | Non-normative reference checker (receiver S1 to S12, agent A1 to A9). It shows the vectors agree with the spec text; it is not emcl-core. |
 | `check.py` | Runs every vector through `emcl_ref.py`. `python3 check.py vectors.json` must report 0 failures. |
@@ -60,7 +60,7 @@ Context fields: `now`; `tenant`; `client_id` (null when none); `aud` (own identi
 | --- | --- |
 | Valid requests and notifications (both algorithms, both curves, string ids, minor version, extensions, `apu`/`apv`, `resources/read`, e2e at gateway and tool, stdio, boundary times) | 16 |
 | S1 envelope and JWS header | 14 |
-| S2 JWE structure, header profile, `emcl` fields, extensions | 40 |
+| S2 JWE structure, header profile, `emcl` fields, extensions | 43 |
 | S4 to S12 (including a two-step replay case) | 48 |
 | Responses: valid single, stream, sealed error, e2e; and A2 to A8 rejects | 20 |
 

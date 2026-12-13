@@ -56,7 +56,7 @@ def b64u(b):
 
 def ub64(s, step, what):
     """Strict base64url (spec §2.2): URL-safe alphabet, no padding, canonical."""
-    if not isinstance(s, str) or not B64U.match(s) or len(s) % 4 == 1:
+    if not isinstance(s, str) or not B64U.fullmatch(s) or len(s) % 4 == 1:
         raise Reject("EMCL_MALFORMED", step, f"{what}: not base64url")
     raw = base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
     if b64u(raw) != s:
@@ -124,8 +124,10 @@ def check_ecdh_jwk(j, step, what, private_ok=False):
     if not isinstance(j, dict):
         raise Reject("EMCL_MALFORMED", step, f"{what} not an object")
     crv = j.get("crv")
+    if not isinstance(crv, str):
+        raise Reject("EMCL_MALFORMED", step, f"{what} curve not a string")
     if crv not in CURVES:
-        raise Reject("EMCL_UNSUPPORTED_ALG" if isinstance(crv, str) else "EMCL_MALFORMED", step, f"{what} curve")
+        raise Reject("EMCL_UNSUPPORTED_ALG", step, f"{what} curve")
     if crv == "P-256":
         if set(j) != {"kty", "crv", "x", "y"} or j["kty"] != "EC":
             raise Reject("EMCL_MALFORMED", step, f"{what} members")
@@ -219,7 +221,7 @@ def parse_envelope(body, sig_allow):
         raise Reject("EMCL_MALFORMED", S, "JWS header members")
     if jh["typ"] != "emcl+jws":
         raise Reject("EMCL_MALFORMED", S, "JWS typ")
-    if not KID.match(jh["kid"]):
+    if not KID.fullmatch(jh["kid"]):
         raise Reject("EMCL_MALFORMED", S, "JWS kid syntax")
     if jh["alg"] not in (SIG_ALGS & set(sig_allow)):
         raise Reject("EMCL_UNSUPPORTED_ALG", S, "JWS alg " + jh["alg"])
@@ -263,7 +265,7 @@ def parse_jwe(payload, ctx, expect_classes, step):
     crv = check_ecdh_jwk(h["epk"], S, "epk")
     if crv not in ctx.get("curves", CURVES):
         raise Reject("EMCL_UNSUPPORTED_ALG", S, "epk curve not supported")
-    if not KID.match(h["kid"]):
+    if not KID.fullmatch(h["kid"]):
         raise Reject("EMCL_MALFORMED", S, "JWE kid syntax")
     # (d) class
     if h["typ"] not in expect_classes:
@@ -273,7 +275,7 @@ def parse_jwe(payload, ctx, expect_classes, step):
     if not isinstance(e, dict):
         raise Reject("EMCL_MALFORMED", S, "emcl not an object")
     v = e.get("v")
-    if not isinstance(v, str) or not VERSION.match(v):
+    if not isinstance(v, str) or not VERSION.fullmatch(v):
         raise Reject("EMCL_MALFORMED", S, "v syntax")
     if int(v.split(".")[0]) not in ctx.get("majors", [1]):
         raise Reject("EMCL_UNSUPPORTED_VERSION", S, "v " + v)
@@ -291,7 +293,7 @@ def check_emcl_fields(typ, e, S):
         raise Reject("EMCL_MALFORMED", S, why)
 
     def s(k, rx=None):
-        if not isinstance(e.get(k), str) or (rx and not rx.match(e[k])) or not e[k]:
+        if not isinstance(e.get(k), str) or (rx and not rx.fullmatch(e[k])) or not e[k]:
             bad(k)
 
     other = RESP_ONLY if typ != "emcl-response" else REQ_ONLY
@@ -312,7 +314,7 @@ def check_emcl_fields(typ, e, S):
     if e.get("mode") not in ("gateway", "e2e"):
         bad("mode")
     if "ext" in e and (not isinstance(e["ext"], dict)
-                       or not all(EXT_SHORT.match(n) or EXT_DNS.match(n) for n in e["ext"])):
+                       or not all(EXT_SHORT.fullmatch(n) or EXT_DNS.fullmatch(n) for n in e["ext"])):
         bad("ext")
     if "xcrit" in e:
         x = e["xcrit"]

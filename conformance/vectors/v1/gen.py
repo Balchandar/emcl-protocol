@@ -386,6 +386,12 @@ R("s2-typ-response", "A response typ sent to a request receiver.", "EMCL_MALFORM
 R("s2-v-syntax", "v is 1 (no minor).", "EMCL_MALFORMED", "S2", emcl=req_emcl("s2-v-syntax", v="1"), spec="§5.3.1")
 R("s2-v-leading-zero", "v is 01.0.", "EMCL_MALFORMED", "S2", emcl=req_emcl("s2-v-leading-zero", v="01.0"),
   spec="§5.3.1")
+R("s2-v-trailing-newline", "v is \"1.0\\n\"; syntax checks match the whole string.", "EMCL_MALFORMED", "S2",
+  emcl=req_emcl("s2-v-trailing-newline", v="1.0\n"), spec="§2.5")
+R("s2-tnt-trailing-newline", "tnt with a trailing newline.", "EMCL_MALFORMED", "S2",
+  emcl=req_emcl("s2-tnt-trailing-newline", tnt=TENANT + "\n"), spec="§2.5")
+R("s2-epk-crv-array", "epk crv is an array, not a string.", "EMCL_MALFORMED", "S2",
+  jwe_kw={"hmod": lambda h: h["epk"].update(crv=[])}, spec="§3.5")
 R("s2-v-major-2", "v 2.0 at a 1.x receiver.", "EMCL_UNSUPPORTED_VERSION", "S2",
   emcl=req_emcl("s2-v-major-2", v="2.0"), spec="§5.3.1")
 R("s2-missing-tnt", "tnt absent.", "EMCL_MALFORMED", "S2", emcl=req_emcl("s2-missing-tnt", tnt=DELETE),
