@@ -1,0 +1,589 @@
+/*
+ * EMCL v1 symbolic model: gateway-terminated mode (W24a, gate G1)
+ * =================================================================
+ *
+ * Models the approved design in docs/protocol-design/EMCL-V1-PROTOCOL-DESIGN.md:
+ *   - the envelope (sec. 5-7): JWS (agent signature) over a JWE whose protected
+ *     header (with the emcl object) is the AES-GCM AAD, ECDH-ES key agreement;
+ *   - the cross-layer binding (sec. 5, 10.3): OAuth client_id == emcl.iss,
+ *     token tenant == emcl.tnt, token aud == emcl.aud, ath == H(token),
+ *     JWS kid == emcl.skid, registry(tnt, skid).owner == emcl.iss;
+ *   - the replay rule (sec. 12.2): atomic insert-if-absent of (tnt, iss, jti)
+ *     at the receiver, after signature verification;
+ *   - the plaintext/header mirror check before authorization (S12, S13);
+ *   - request-response binding (sec. 7, 13.1, 13.2): responses encrypted to the
+ *     per-request rpk, signed by the responder, carrying rjti, rqh, seq and fin.
+ *
+ * Attacker: Dolev-Yao network with no TLS (AT-1, worst case: every bearer token
+ * is visible), plus dynamic compromise of agent signing keys (AT-2/AT-5),
+ * gateway encryption and signing keys (AT-7), and the IdP (the attacker can
+ * then mint any token). Malicious agents and malicious tenants (AT-2, AT-3) are
+ * honest registrations whose keys have been revealed.
+ *
+ * Modelling choices (full list and justification in formal/README.md):
+ *   - perfect cryptography; ECDH-ES + A256GCM is one AEAD-style public-key
+ *     encryption whose AAD is the JWE protected header;
+ *   - signature verification is written as pattern matching on
+ *     sign(msg, sk) together with the registered key's private part, which is
+ *     equivalent to verify(sig, msg, pk(sk)) = true for this signature theory;
+ *   - JWS kid and emcl.skid are one variable (the S4(d) equality is built in);
+ *   - jti is a fresh value, JSON-RPC id and identifiers are public names, rpk is
+ *     a public key (the W2 spec's syntax rules C5, C7 and sec. 3.5);
+ *   - streams have at most two response-class messages (seq 0 and 1);
+ *   - time, the freshness window (sec. 12.1), key status and revocation, JSON
+ *     parsing, algorithm and version negotiation are not modelled.
+ *
+ * Mutation flags (each SHOULD produce a counterexample; see README):
+ *   -DNO_OWNER_CHECK   S5 does not check registry owner == emcl.iss
+ *   -DNO_MIRROR        S12 mirror check skipped
+ *   -DNO_RQH           agent does not check rqh (sec. 13.2 step 5)
+ *   -DNO_CLIENTID      S4 does not check token client_id == emcl.iss
+ */
+
+theory EMCL_Gateway
+begin
+
+builtins: signing, hashing
+
+/* ECDH-ES + A256GCM with a fresh ephemeral key per message, modelled as
+   public-key authenticated encryption with associated data: the ciphertext can
+   be opened only with the recipient's private key and the exact AAD (the JWE
+   protected header). The ephemeral key epk is part of this abstraction and is
+   not written separately in the header. */
+functions: penc/3, pdec/3
+equations: pdec(penc(m, ad, pk(sk)), ad, sk) = m
+
+/* ------------------------------------------------------------------------- */
+/* Restrictions                                                               */
+/* ------------------------------------------------------------------------- */
+
+/* One IdP. */
+restriction IdPOnce:
+  "All #i #j. IdPInit() @ #i & IdPInit() @ #j ==> #i = #j"
+
+/* One gateway key set per (tenant, gateway resource URI). Keys are per tenant
+   (sec. 17.3); the same URI may serve several tenants (pooled deployment). */
+restriction GatewayOnce:
+  "All T G #i #j. GwInit(T, G) @ #i & GwInit(T, G) @ #j ==> #i = #j"
+
+/* Key registry (sec. 9.2): a (tenant, kid) pair resolves to exactly one key and
+   one owner. Registration is authenticated (threat model assumption 3). */
+restriction RegistryUniqueKid:
+  "All T K A1 A2 p1 p2 #i #j.
+     RegKey(T, A1, K, p1) @ #i & RegKey(T, A2, K, p2) @ #j ==> #i = #j"
+
+/* Replay store (sec. 12.2.1): atomic insert-if-absent. A second insert of the
+   same key fails, so the second message is rejected. */
+restriction ReplayInsertIfAbsent:
+  "All x #i #j. ReplayInsert(x) @ #i & ReplayInsert(x) @ #j ==> #i = #j"
+
+/* ------------------------------------------------------------------------- */
+/* Setup: IdP, gateways, agent registration, tokens                          */
+/* ------------------------------------------------------------------------- */
+
+/* The IdP's signing key is abstracted: the gateway's token validation (S3,
+   RFC 9068 / RFC 7662) accepts exactly the tokens the IdP issued, plus any
+   token the attacker mints after compromising the IdP (rule Reveal_IdP). */
+rule IdP_Setup:
+    [ ]
+  --[ IdPInit() ]->
+    [ !IdP() ]
+
+/* Gateway per-tenant encryption key (EK) and signing key (SK), published in the
+   tenant's RFC 9728 metadata (sec. 16.1). Agents learn them authentically
+   (sec. 10.5: TLS with certificate validation or signed_metadata). */
+rule Gateway_Setup:
+    [ Fr(~xe), Fr(~xs) ]
+  --[ GwInit($T, $G) ]->
+    [ !GwEnc($T, $G, $EK, ~xe), !GwEncPub($T, $G, $EK, pk(~xe))
+    , !GwSig($T, $G, $SK, ~xs), !GwSigPub($T, $G, $SK, pk(~xs))
+    , Out(<$T, $G, $EK, pk(~xe), $SK, pk(~xs)>) ]
+
+/* Tool registry (sec. 13.3 S9, sec. 17.4): destination $D exists in tenant $T
+   with mode "gateway". The agent names any dst; the gateway checks it here. */
+rule Destination_Register:
+    [ ]
+  --[ DstReg($T, $D) ]->
+    [ !Dst($T, $D) ]
+
+/* Agent $A (its OAuth client_id) registers signing key $K in tenant $T. */
+rule Agent_Register:
+    [ Fr(~ltk) ]
+  --[ RegKey($T, $A, $K, pk(~ltk)) ]->
+    [ !AgentLtk($T, $A, $K, ~ltk), !AgentKey($T, $A, $K, pk(~ltk))
+    , Out(pk(~ltk)) ]
+
+/* The IdP issues an access token to client A for tenant T and audience G
+   (RFC 9068 client_id; RFC 8707 aud). The token is a bearer credential and is
+   sent in the clear, so the attacker always learns it (no TLS, AT-1/AT-4). */
+rule IdP_Issue_Token:
+    [ !IdP(), !AgentKey($T, $A, $K, pkA), !GwEncPub($T, $G, $EK, pkE), Fr(~tok) ]
+  --[ TokIssued($A, $T, $G) ]->
+    [ !Token($A, $T, $G, ~tok), !TokenValid($A, $T, $G, ~tok), Out(~tok) ]
+
+/* ------------------------------------------------------------------------- */
+/* Compromise                                                                 */
+/* ------------------------------------------------------------------------- */
+
+rule Reveal_Agent_Key:
+    [ !AgentLtk($T, $A, $K, ltk) ] --[ RevAgent($T, $A) ]-> [ Out(ltk) ]
+
+rule Reveal_Gateway_EncKey:
+    [ !GwEnc($T, $G, $EK, x) ] --[ RevGwEnc($T, $G) ]-> [ Out(x) ]
+
+rule Reveal_Gateway_SigKey:
+    [ !GwSig($T, $G, $SK, x) ] --[ RevGwSig($T, $G) ]-> [ Out(x) ]
+
+rule Reveal_IdP:
+    [ !IdP() ] --[ RevIdP() ]-> [ !IdPCompromised() ]
+
+/* With the IdP compromised, the attacker can mint a valid token for any
+   client, tenant and audience. */
+rule Attacker_Mint_Token:
+    [ !IdPCompromised(), In(<$A, $T, $G, tok>) ]
+  --[ TokForged($A, $T, $G) ]->
+    [ !TokenValid($A, $T, $G, tok) ]
+
+/* ------------------------------------------------------------------------- */
+/* Agent: send a request (sec. 6)                                             */
+/* ------------------------------------------------------------------------- */
+
+rule Agent_Send_Request:
+  let rpc  = <$m, $id, $n>                       // emcl.rpc mirror
+      pt   = <$m, $id, $n, ~args>                // JSON-RPC plaintext
+      emcl = <'1.0', $A, $K, $G, $T, ~jti, 'gateway', $dst, rpc, pk(~r), h(~tok)>
+      jh   = <'ECDH-ES', 'A256GCM', $EK, 'emcl-request', emcl>
+      ct   = penc(pt, jh, pkE)                   // AAD = JWE protected header
+      jws  = <'ES256', $K, 'emcl+jws'>            // JWS kid == emcl.skid
+      sig  = sign(<jws, jh, ct>, ltk)
+  in
+    [ !AgentLtk($T, $A, $K, ltk), !Token($A, $T, $G, ~tok), !GwEncPub($T, $G, $EK, pkE)
+    , Fr(~jti), Fr(~r), Fr(~args) ]
+  --[ AgentSendReq($T, $A, $G, ~jti, $m, $id, $n, ~args, pk(~r))
+    , AgentSendDst($T, $A, $G, ~jti, $dst)
+    ]->
+    [ Out(<~tok, jws, jh, ct, sig>)
+    , AgentExch($T, $A, $G, ~jti, h(<jws, jh, ct>), ~r, $id, 'zero') ]
+
+/* ------------------------------------------------------------------------- */
+/* Gateway: S3-S13 for a request (sec. 13.3)                                  */
+/* ------------------------------------------------------------------------- */
+
+#ifdef NO_OWNER_CHECK
+rule Gateway_Accept_Request:
+  let emcl  = <'1.0', $cid, $K, $G, $T, ~jti, 'gateway', $dst, <m, $id, n>, pk(rk), h(tok)>
+      jh    = <'ECDH-ES', 'A256GCM', $EK, 'emcl-request', emcl>
+      ct    = penc(<m, $id, n, args>, jh, pk(xe))  // S10, S12
+      jws   = <'ES256', $K, 'emcl+jws'>                      // S4: JWS kid == emcl.skid
+  in
+    [ In(<tok, jws, jh, ct, sign(<jws, jh, ct>, ltkA)>)     // S6: signature verifies under pk(ltkA)
+    , !TokenValid($cid, $T, $G, tok)                          // S3: valid token; client_id, tenant, aud
+    , !GwEnc($T, $G, $EK, xe)                                  // S9: JWE kid is this tenant's key
+    , !Dst($T, $dst)                                          // S9: dst exists in this tenant
+    , !AgentLtk($T, $owner, $K, ltkA)                       // S5: key in tenant, owner == iss
+    ]
+  --[ ReplayInsert(<$G, $T, $cid, ~jti>)                                  // S8: (tnt, iss, jti) per receiver
+    , GwAcceptReq($T, $cid, $G, ~jti, m, $id, n, args, pk(rk))
+    , GwRoute($T, $cid, $G, ~jti, $dst)
+    , GwTokenClient($T, $cid, $cid)
+    , GwAuthorize($T, $G, ~jti, m, n, $dst)                          // S13 decides on header values
+    , GwForward($T, $G, ~jti, m, n, $dst)                      // S14 forwards plaintext values
+    ]->
+    [ GwExch($T, $G, $cid, ~jti, h(<jws, jh, ct>), pk(rk), $id, m, n, args, 'zero') ]
+
+#endif
+#ifdef NO_MIRROR
+rule Gateway_Accept_Request:
+  let emcl  = <'1.0', $cid, $K, $G, $T, ~jti, 'gateway', $dst, <m, $id, n>, pk(rk), h(tok)>
+      jh    = <'ECDH-ES', 'A256GCM', $EK, 'emcl-request', emcl>
+      ct    = penc(<pm, $id, pn, args>, jh, pk(xe))  // S10, S12
+      jws   = <'ES256', $K, 'emcl+jws'>                      // S4: JWS kid == emcl.skid
+  in
+    [ In(<tok, jws, jh, ct, sign(<jws, jh, ct>, ltkA)>)     // S6: signature verifies under pk(ltkA)
+    , !TokenValid($cid, $T, $G, tok)                          // S3: valid token; client_id, tenant, aud
+    , !GwEnc($T, $G, $EK, xe)                                  // S9: JWE kid is this tenant's key
+    , !Dst($T, $dst)                                          // S9: dst exists in this tenant
+    , !AgentLtk($T, $cid, $K, ltkA)                       // S5: key in tenant, owner == iss
+    ]
+  --[ ReplayInsert(<$G, $T, $cid, ~jti>)                                  // S8: (tnt, iss, jti) per receiver
+    , GwAcceptReq($T, $cid, $G, ~jti, m, $id, n, args, pk(rk))
+    , GwRoute($T, $cid, $G, ~jti, $dst)
+    , GwTokenClient($T, $cid, $cid)
+    , GwAuthorize($T, $G, ~jti, m, n, $dst)                          // S13 decides on header values
+    , GwForward($T, $G, ~jti, pm, pn, $dst)                      // S14 forwards plaintext values
+    ]->
+    [ GwExch($T, $G, $cid, ~jti, h(<jws, jh, ct>), pk(rk), $id, m, n, args, 'zero') ]
+
+#endif
+#ifdef NO_CLIENTID
+rule Gateway_Accept_Request:
+  let emcl  = <'1.0', $A, $K, $G, $T, ~jti, 'gateway', $dst, <m, $id, n>, pk(rk), h(tok)>
+      jh    = <'ECDH-ES', 'A256GCM', $EK, 'emcl-request', emcl>
+      ct    = penc(<m, $id, n, args>, jh, pk(xe))  // S10, S12
+      jws   = <'ES256', $K, 'emcl+jws'>                      // S4: JWS kid == emcl.skid
+  in
+    [ In(<tok, jws, jh, ct, sign(<jws, jh, ct>, ltkA)>)     // S6: signature verifies under pk(ltkA)
+    , !TokenValid($cid, $T, $G, tok)                          // S3: valid token; client_id, tenant, aud
+    , !GwEnc($T, $G, $EK, xe)                                  // S9: JWE kid is this tenant's key
+    , !Dst($T, $dst)                                          // S9: dst exists in this tenant
+    , !AgentLtk($T, $A, $K, ltkA)                       // S5: key in tenant, owner == iss
+    ]
+  --[ ReplayInsert(<$G, $T, $A, ~jti>)                                  // S8: (tnt, iss, jti) per receiver
+    , GwAcceptReq($T, $A, $G, ~jti, m, $id, n, args, pk(rk))
+    , GwRoute($T, $A, $G, ~jti, $dst)
+    , GwTokenClient($T, $A, $cid)
+    , GwAuthorize($T, $G, ~jti, m, n, $dst)                          // S13 decides on header values
+    , GwForward($T, $G, ~jti, m, n, $dst)                      // S14 forwards plaintext values
+    ]->
+    [ GwExch($T, $G, $A, ~jti, h(<jws, jh, ct>), pk(rk), $id, m, n, args, 'zero') ]
+
+#endif
+#ifdef not NO_OWNER_CHECK & not NO_MIRROR & not NO_CLIENTID
+rule Gateway_Accept_Request:
+  let emcl  = <'1.0', $cid, $K, $G, $T, ~jti, 'gateway', $dst, <m, $id, n>, pk(rk), h(tok)>
+      jh    = <'ECDH-ES', 'A256GCM', $EK, 'emcl-request', emcl>
+      ct    = penc(<m, $id, n, args>, jh, pk(xe))  // S10, S12
+      jws   = <'ES256', $K, 'emcl+jws'>                      // S4: JWS kid == emcl.skid
+  in
+    [ In(<tok, jws, jh, ct, sign(<jws, jh, ct>, ltkA)>)     // S6: signature verifies under pk(ltkA)
+    , !TokenValid($cid, $T, $G, tok)                          // S3: valid token; client_id, tenant, aud
+    , !GwEnc($T, $G, $EK, xe)                                  // S9: JWE kid is this tenant's key
+    , !Dst($T, $dst)                                          // S9: dst exists in this tenant
+    , !AgentLtk($T, $cid, $K, ltkA)                       // S5: key in tenant, owner == iss
+    ]
+  --[ ReplayInsert(<$G, $T, $cid, ~jti>)                                  // S8: (tnt, iss, jti) per receiver
+    , GwAcceptReq($T, $cid, $G, ~jti, m, $id, n, args, pk(rk))
+    , GwRoute($T, $cid, $G, ~jti, $dst)
+    , GwTokenClient($T, $cid, $cid)
+    , GwAuthorize($T, $G, ~jti, m, n, $dst)                          // S13 decides on header values
+    , GwForward($T, $G, ~jti, m, n, $dst)                      // S14 forwards plaintext values
+    ]->
+    [ GwExch($T, $G, $cid, ~jti, h(<jws, jh, ct>), pk(rk), $id, m, n, args, 'zero') ]
+
+#endif
+
+/* ------------------------------------------------------------------------- */
+/* Gateway: response-class messages (sec. 7, S16)                             */
+/* ------------------------------------------------------------------------- */
+
+/* Request-scoped notification (fin = false), e.g. notifications/progress. */
+rule Gateway_Send_Notification:
+  let emclR = <'1.0', $G, $SK, $A, $T, ~jr, 'gateway', ~jti, rqh, 'zero', 'false', <'notification', $id>>
+      jhR   = <'ECDH-ES', 'A256GCM', h(pk(rk)), 'emcl-response', emclR>
+      ctR   = penc(~res, jhR, pk(rk))
+      jwsR  = <'ES256', $SK, 'emcl+jws'>
+  in
+    [ GwExch($T, $G, $A, ~jti, rqh, pk(rk), $id, m, n, args, 'zero'), !GwSig($T, $G, $SK, xs)
+    , Fr(~jr), Fr(~res) ]
+  --[ GwSendResp($T, $G, $A, ~jti, 'zero', 'false', ~res, m, $id, n, args)
+    , GwUsesInput(~jti, $id, pk(rk)) ]->
+    [ Out(<jwsR, jhR, ctR, sign(<jwsR, jhR, ctR>, xs)>)
+    , GwExch($T, $G, $A, ~jti, rqh, pk(rk), $id, m, n, args, 'one') ]
+
+/* Final JSON-RPC response (fin = true). The gateway exchange then closes. */
+/* Final JSON-RPC response (fin = true) at seq 0 (no notification) or seq 1
+   (after one notification). Streams are bounded to two messages. */
+rule Gateway_Send_Final_Seq0:
+  let emclR = <'1.0', $G, $SK, $A, $T, ~jr, 'gateway', ~jti, rqh, 'zero', 'true', <'result', $id>>
+      jhR   = <'ECDH-ES', 'A256GCM', h(pk(rk)), 'emcl-response', emclR>
+      ctR   = penc(~res, jhR, pk(rk))
+      jwsR  = <'ES256', $SK, 'emcl+jws'>
+  in
+    [ GwExch($T, $G, $A, ~jti, rqh, pk(rk), $id, m, n, args, 'zero'), !GwSig($T, $G, $SK, xs)
+    , Fr(~jr), Fr(~res) ]
+  --[ GwSendResp($T, $G, $A, ~jti, 'zero', 'true', ~res, m, $id, n, args)
+    , GwUsesInput(~jti, $id, pk(rk)) ]->
+    [ Out(<jwsR, jhR, ctR, sign(<jwsR, jhR, ctR>, xs)>) ]
+
+rule Gateway_Send_Final_Seq1:
+  let emclR = <'1.0', $G, $SK, $A, $T, ~jr, 'gateway', ~jti, rqh, 'one', 'true', <'result', $id>>
+      jhR   = <'ECDH-ES', 'A256GCM', h(pk(rk)), 'emcl-response', emclR>
+      ctR   = penc(~res, jhR, pk(rk))
+      jwsR  = <'ES256', $SK, 'emcl+jws'>
+  in
+    [ GwExch($T, $G, $A, ~jti, rqh, pk(rk), $id, m, n, args, 'one'), !GwSig($T, $G, $SK, xs)
+    , Fr(~jr), Fr(~res) ]
+  --[ GwSendResp($T, $G, $A, ~jti, 'one', 'true', ~res, m, $id, n, args)
+    , GwUsesInput(~jti, $id, pk(rk)) ]->
+    [ Out(<jwsR, jhR, ctR, sign(<jwsR, jhR, ctR>, xs)>) ]
+
+/* ------------------------------------------------------------------------- */
+/* Agent: verify response-class messages (sec. 13.2)                          */
+/* ------------------------------------------------------------------------- */
+
+#ifdef NO_RQH
+rule Agent_Accept_Notification:
+  let emclR = <'1.0', $G, $SK, $A, $T, jr, 'gateway', jti, anyrqh, 'zero', 'false', <'notification', id>>
+      jhR   = <'ECDH-ES', 'A256GCM', h(pk(r)), 'emcl-response', emclR>
+      ctR   = penc(res, jhR, pk(r))
+      jwsR  = <'ES256', $SK, 'emcl+jws'>
+  in
+    [ AgentExch($T, $A, $G, jti, rqh, r, id, 'zero'), !GwSig($T, $G, $SK, xs)
+    , In(<jwsR, jhR, ctR, sign(<jwsR, jhR, ctR>, xs)>) ]   // signature verifies under the gateway key
+  --[ AgentAcceptResp($T, $A, $G, jti, 'zero', 'false', res) ]->
+    [ AgentExch($T, $A, $G, jti, rqh, r, id, 'one') ]
+#endif
+#ifdef not NO_RQH
+rule Agent_Accept_Notification:
+  let emclR = <'1.0', $G, $SK, $A, $T, jr, 'gateway', jti, rqh, 'zero', 'false', <'notification', id>>
+      jhR   = <'ECDH-ES', 'A256GCM', h(pk(r)), 'emcl-response', emclR>
+      ctR   = penc(res, jhR, pk(r))
+      jwsR  = <'ES256', $SK, 'emcl+jws'>
+  in
+    [ AgentExch($T, $A, $G, jti, rqh, r, id, 'zero'), !GwSig($T, $G, $SK, xs)
+    , In(<jwsR, jhR, ctR, sign(<jwsR, jhR, ctR>, xs)>) ]   // signature verifies under the gateway key
+  --[ AgentAcceptResp($T, $A, $G, jti, 'zero', 'false', res) ]->
+    [ AgentExch($T, $A, $G, jti, rqh, r, id, 'one') ]
+#endif
+
+#ifdef NO_RQH
+rule Agent_Accept_Final:
+  let emclR = <'1.0', $G, $SK, $A, $T, jr, 'gateway', jti, anyrqh, s, 'true', <'result', id>>
+      jhR   = <'ECDH-ES', 'A256GCM', h(pk(r)), 'emcl-response', emclR>
+      ctR   = penc(res, jhR, pk(r))
+      jwsR  = <'ES256', $SK, 'emcl+jws'>
+  in
+    [ AgentExch($T, $A, $G, jti, rqh, r, id, s), !GwSig($T, $G, $SK, xs)
+    , In(<jwsR, jhR, ctR, sign(<jwsR, jhR, ctR>, xs)>) ]   // signature verifies under the gateway key
+  --[ AgentAcceptResp($T, $A, $G, jti, s, 'true', res)
+    , AgentClose($T, $A, $G, jti) ]->
+    [ ]   // exchange closed, rpk private key erased
+#endif
+#ifdef not NO_RQH
+rule Agent_Accept_Final:
+  let emclR = <'1.0', $G, $SK, $A, $T, jr, 'gateway', jti, rqh, s, 'true', <'result', id>>
+      jhR   = <'ECDH-ES', 'A256GCM', h(pk(r)), 'emcl-response', emclR>
+      ctR   = penc(res, jhR, pk(r))
+      jwsR  = <'ES256', $SK, 'emcl+jws'>
+  in
+    [ AgentExch($T, $A, $G, jti, rqh, r, id, s), !GwSig($T, $G, $SK, xs)
+    , In(<jwsR, jhR, ctR, sign(<jwsR, jhR, ctR>, xs)>) ]   // signature verifies under the gateway key
+  --[ AgentAcceptResp($T, $A, $G, jti, s, 'true', res)
+    , AgentClose($T, $A, $G, jti) ]->
+    [ ]   // exchange closed, rpk private key erased
+#endif
+
+
+/* Proof-search tactic: solve signature and key goals first, and fresh-value
+   knowledge goals (jti, rpk, which the gateway echoes) last. Affects only the
+   order of the search, never soundness. */
+tactic: emcl
+presort: s
+prio:
+  regex "AgentLtk\("
+  regex "GwSig\("
+  regex "sign\("
+  regex "!KU\( ~(ltk|xs|xe)"
+deprio:
+  regex "!KU\( ~"
+
+/* Tactic for secrecy lemmas: chase the secret and the keys that protect it. */
+tactic: emcl_secrecy
+presort: s
+prio:
+  regex "AgentLtk\("
+  regex "GwSig\("
+  regex "GwEnc\("
+  regex "GwExch\("
+  regex "sign\("
+  regex "!KU\( ~(res|args|r|ltk|xs|xe)( |\.)"
+deprio:
+  regex "!KU\( (penc|h|pk)\("
+
+/* ------------------------------------------------------------------------- */
+/* Sources lemma (proof helper)                                               */
+/* ------------------------------------------------------------------------- */
+
+/* The values the gateway copies from a request into its responses (jti, the
+   JSON-RPC id and rpk) were known to the attacker before, because they arrived
+   in the clear in the request's protected header. Tamarin needs this to
+   resolve the open chains created by those outputs. Proved by induction. */
+lemma gateway_inputs_known [sources, heuristic={emcl}]:
+  "All jti id rpk #i. GwUsesInput(jti, id, rpk) @ #i
+     ==> (Ex #j. KU(jti) @ #j & #j < #i)
+       & (Ex #j. KU(id) @ #j & #j < #i)
+       & (Ex #j. KU(rpk) @ #j & #j < #i)"
+
+/* ------------------------------------------------------------------------- */
+/* Sanity: the protocol can run to completion                                 */
+/* ------------------------------------------------------------------------- */
+
+lemma executable_request_stream_response [heuristic={emcl}]:
+  exists-trace
+  "Ex T A G j res1 res2 #i1 #i2.
+       AgentAcceptResp(T, A, G, j, 'zero', 'false', res1) @ #i1
+     & AgentAcceptResp(T, A, G, j, 'one', 'true', res2) @ #i2
+     & not (Ex T2 A2 #r. RevAgent(T2, A2) @ #r)
+     & not (Ex T2 G2 #r. RevGwEnc(T2, G2) @ #r)
+     & not (Ex T2 G2 #r. RevGwSig(T2, G2) @ #r)
+     & not (Ex #r. RevIdP() @ #r)"
+
+/* ------------------------------------------------------------------------- */
+/* Request authentication, client_id binding, tenant binding, replay          */
+/* ------------------------------------------------------------------------- */
+
+/* SO-2, SO-3, SO-4, SO-7, TH-01..05, TH-10, TH-14, TH-23, TH-60..63.
+   If the gateway accepts a request as client A in tenant T, then A sent exactly
+   that request (same tenant, audience, jti, method, id, target, arguments and
+   rpk) to that gateway, unless A's signing key was compromised. The IdP key may
+   be compromised and every token is public: neither is enough to impersonate A. */
+lemma request_agreement [heuristic={emcl}]:
+  "All T A G j m id n args rpk #i.
+     GwAcceptReq(T, A, G, j, m, id, n, args, rpk) @ #i
+     ==>
+       (Ex #k. AgentSendReq(T, A, G, j, m, id, n, args, rpk) @ #k & #k < #i)
+     | (Ex #r. RevAgent(T, A) @ #r)"
+
+/* SO-5, TH-20, TH-21: at most one acceptance per honest request (injective). */
+lemma request_injective [heuristic={emcl}]:
+  "All T A G j m id n args rpk #i1 #i2.
+       GwAcceptReq(T, A, G, j, m, id, n, args, rpk) @ #i1
+     & GwAcceptReq(T, A, G, j, m, id, n, args, rpk) @ #i2
+     ==> #i1 = #i2"
+
+/* TH-27: nobody but the owner can occupy an honest agent's replay-store slot,
+   so a malicious agent cannot burn a victim's jti. */
+lemma replay_slot_owned [heuristic={emcl}]:
+  "All T A G j m id n args rpk m2 id2 n2 args2 rpk2 #s #i.
+       AgentSendReq(T, A, G, j, m, id, n, args, rpk) @ #s
+     & GwAcceptReq(T, A, G, j, m2, id2, n2, args2, rpk2) @ #i
+     ==> (m = m2 & id = id2 & n = n2 & args = args2 & rpk = rpk2)
+       | (Ex #r. RevAgent(T, A) @ #r)"
+
+/* Cross-layer binding (sec. 10.3): the accepted emcl.iss is the client_id in a
+   token the IdP issued for this tenant and gateway, unless the IdP is
+   compromised; and the gateway checked token client_id == emcl.iss. */
+lemma clientid_equals_iss [heuristic={emcl}]:
+  "All T A cid #i. GwTokenClient(T, A, cid) @ #i ==> A = cid"
+
+lemma token_issued_for_iss [heuristic={emcl}]:
+  "All T A G j m id n args rpk #i.
+     GwAcceptReq(T, A, G, j, m, id, n, args, rpk) @ #i
+     ==> (Ex #t. TokIssued(A, T, G) @ #t & #t < #i) | (Ex #r. RevIdP() @ #r)"
+
+/* S12 before S13 (TH-12): the method, target and destination that were
+   authorized are the ones that are forwarded, even for a malicious agent. */
+lemma authorized_equals_forwarded [heuristic={emcl}]:
+  "All T G j m n d m2 n2 d2 #i #k.
+       GwAuthorize(T, G, j, m, n, d) @ #i & GwForward(T, G, j, m2, n2, d2) @ #k & #i = #k
+     ==> m = m2 & n = n2 & d = d2"
+
+/* S9, TH-62: the gateway forwards only to a destination registered in the
+   request's tenant, and it is the destination the agent named (dst is signed
+   and in the AAD), unless the agent's key leaked. */
+lemma forward_to_registered_destination [heuristic={emcl}]:
+  "All T G j m n d #f.
+     GwForward(T, G, j, m, n, d) @ #f ==> (Ex #r. DstReg(T, d) @ #r & #r < #f)"
+
+lemma destination_agreement [heuristic={emcl}]:
+  "All T A G j d #i.
+     GwRoute(T, A, G, j, d) @ #i
+     ==> (Ex #k. AgentSendDst(T, A, G, j, d) @ #k & #k < #i)
+       | (Ex #r. RevAgent(T, A) @ #r)"
+
+/* ------------------------------------------------------------------------- */
+/* Confidentiality                                                            */
+/* ------------------------------------------------------------------------- */
+
+/* SO-1, TH-40, TH-41: request arguments stay secret unless this tenant's
+   gateway encryption key is compromised. Agent key and IdP compromise do not
+   matter (no forward secrecy for the gateway key: RR-1, by design). */
+lemma request_secrecy [heuristic={emcl}]:
+  "All T A G j m id n args rpk #i.
+       AgentSendReq(T, A, G, j, m, id, n, args, rpk) @ #i
+     ==> not (Ex #k. K(args) @ #k) | (Ex #r. RevGwEnc(T, G) @ #r)"
+
+/* Helper: the private part of an honest agent's rpk is never learned. */
+lemma rpk_private [reuse, heuristic={emcl}]:
+  "All T A G j m id n args r #i.
+       AgentSendReq(T, A, G, j, m, id, n, args, pk(r)) @ #i
+     ==> not (Ex #k. K(r) @ #k)"
+
+/* TH-32, TH-34: a response for an honest agent stays secret. It is encrypted to
+   the per-request rpk, which sits in the signed header; only compromise of the
+   requesting agent's signing key (rpk substitution) breaks this. */
+lemma response_secrecy [heuristic={emcl_secrecy}]:
+  "All T G A j s f res m id n args #i.
+       GwSendResp(T, G, A, j, s, f, res, m, id, n, args) @ #i
+     ==> not (Ex #k. K(res) @ #k) | (Ex #r. RevAgent(T, A) @ #r)"
+
+/* ------------------------------------------------------------------------- */
+/* Request-response binding (sec. 7, 13)                                      */
+/* ------------------------------------------------------------------------- */
+
+/* SO-6, TH-06, TH-24, TH-30, TH-31: an accepted response message was produced by
+   the expected gateway for this exchange, with this seq and fin value. */
+lemma response_agreement [heuristic={emcl}]:
+  "All T A G j s f res #i.
+     AgentAcceptResp(T, A, G, j, s, f, res) @ #i
+     ==>
+       (Ex m id n args #k. GwSendResp(T, G, A, j, s, f, res, m, id, n, args) @ #k & #k < #i)
+     | (Ex #r. RevGwSig(T, G) @ #r)"
+
+/* The response answers exactly the request the agent sent: the gateway accepted
+   the agent's request unchanged (method, id, target, arguments, rpk). This holds
+   even if the agent's signing key is compromised, because rqh binds the response
+   to the exact request bytes. */
+lemma response_bound_to_exact_request [heuristic={emcl}]:
+  "All T A G j s f res #i.
+     AgentAcceptResp(T, A, G, j, s, f, res) @ #i
+     ==>
+       (Ex m id n args rpk #a #g.
+            AgentSendReq(T, A, G, j, m, id, n, args, rpk) @ #a
+          & GwAcceptReq(T, A, G, j, m, id, n, args, rpk) @ #g
+          & #g < #i)
+     | (Ex #r. RevGwSig(T, G) @ #r)"
+
+/* Without rqh (or with it), the binding to the exact request still holds while
+   the agent's signing key is safe: the per-request rpk already ties the
+   response to the request. Proved with and without -DNO_RQH; it shows rqh
+   matters exactly when the agent key leaks. */
+lemma response_bound_unless_agent_compromised [heuristic={emcl}]:
+  "All T A G j s f res #i.
+     AgentAcceptResp(T, A, G, j, s, f, res) @ #i
+     ==>
+       (Ex m id n args rpk #a #g.
+            AgentSendReq(T, A, G, j, m, id, n, args, rpk) @ #a
+          & GwAcceptReq(T, A, G, j, m, id, n, args, rpk) @ #g
+          & #g < #i)
+     | (Ex #r. RevGwSig(T, G) @ #r)
+     | (Ex #r. RevAgent(T, A) @ #r)"
+
+#ifdef NO_RQH
+/* Mutation witness: without the rqh check, an attacker holding A's signing key
+   re-signs a modified request with A's jti and rpk, the gateway accepts it, and
+   A accepts the answer to a request it never sent. */
+lemma rqh_mutation_witness [heuristic={emcl}]:
+  exists-trace
+  "Ex T A G j m id n args rpk m2 id2 n2 args2 s f res #a #g #i.
+       AgentSendReq(T, A, G, j, m, id, n, args, rpk) @ #a
+     & GwAcceptReq(T, A, G, j, m2, id2, n2, args2, rpk) @ #g
+     & AgentAcceptResp(T, A, G, j, s, f, res) @ #i
+     & not (args = args2)
+     & not (Ex T2 G2 #r. RevGwSig(T2, G2) @ #r)
+     & not (Ex T2 G2 #r. RevGwEnc(T2, G2) @ #r)"
+#endif
+
+/* TH-33: each position in a stream is accepted at most once (no replay or
+   duplication of response-class messages). */
+lemma response_seq_unique [heuristic={emcl}]:
+  "All T A G j s f1 f2 r1 r2 #i1 #i2.
+       AgentAcceptResp(T, A, G, j, s, f1, r1) @ #i1
+     & AgentAcceptResp(T, A, G, j, s, f2, r2) @ #i2
+     ==> #i1 = #i2"
+
+/* TH-33: nothing is accepted after the final message. */
+lemma nothing_after_fin [heuristic={emcl}]:
+  "All T A G j s1 s2 f2 r1 r2 #i1 #i2.
+       AgentAcceptResp(T, A, G, j, s1, 'true', r1) @ #i1
+     & AgentAcceptResp(T, A, G, j, s2, f2, r2) @ #i2
+     ==> not (#i1 < #i2)"
+
+/* TH-33: messages are accepted in order: the agent accepts position 1 only
+   after it accepted the notification at position 0. */
+lemma response_in_order [heuristic={emcl}]:
+  "All T A G j f r #i.
+       AgentAcceptResp(T, A, G, j, 'one', f, r) @ #i
+     ==> (Ex r0 #i0. AgentAcceptResp(T, A, G, j, 'zero', 'false', r0) @ #i0 & #i0 < #i)"
+
+end
