@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| Status | **Proposed. Not approved.** Every decision below is a recommendation that needs architectural sign-off. |
+| Status | **Accepted 2026-12-13.** ADR-001 to ADR-015 approved as written; UD outcomes are recorded in [`DECISION-LOG.md`](DECISION-LOG.md). |
 | Date | 2026-12-10 |
 | Applies to | EMCL v1 protocol design (`EMCL-V1-PROTOCOL-DESIGN.md`) |
 | Repository baseline | `main` at commit `6bcebb0` |
@@ -107,7 +107,7 @@ The assessment was checked against the code and, where possible, against primary
 
 ## ADR-001 Scope: EMCL protects JSON-RPC 2.0; MCP is a profile
 
-**Status:** Proposed.
+**Status:** Accepted (2026-12-13). See [`DECISION-LOG.md`](DECISION-LOG.md).
 
 **Context.** The spec says EMCL is built on MCP, the README says it is independent, the RFC says it wraps MCP (section 1.3). The requirements ask for both generic JSON-RPC protection and MCP interoperability.
 
@@ -125,7 +125,7 @@ The assessment was checked against the code and, where possible, against primary
 
 ## ADR-002 Cryptographic envelope: constrained JOSE, encrypt-then-sign
 
-**Status:** Proposed. Algorithm sub-choices open (UD-1, UD-2, UD-8).
+**Status:** Accepted (2026-12-13). See [`DECISION-LOG.md`](DECISION-LOG.md).
 
 **Context.** v0.1 uses a bespoke `iv || tag || ct` layout plus an HMAC over Python-canonical JSON (section 1.4). v1 needs sender authentication, recipient confidentiality with AES-256-GCM, AAD binding of a protected header, key identification, interoperability across languages, and agility.
 
@@ -164,7 +164,7 @@ Two compositions are possible in JOSE: sign the plaintext and then encrypt (a JW
 
 ## ADR-003 Sender authentication: per-agent asymmetric signatures
 
-**Status:** Proposed. Algorithm set open (UD-1).
+**Status:** Accepted (2026-12-13). See [`DECISION-LOG.md`](DECISION-LOG.md).
 
 **Options.** Keep shared HMAC; per-agent HMAC keys shared with the gateway; per-agent asymmetric signatures.
 
@@ -176,7 +176,7 @@ Two compositions are possible in JOSE: sign the plaintext and then encrypt (a JW
 
 ## ADR-004 Recipient confidentiality and content keys
 
-**Status:** Proposed. Curve choice open (UD-2).
+**Status:** Accepted (2026-12-13). See [`DECISION-LOG.md`](DECISION-LOG.md).
 
 **Options.** One static symmetric key (v0.1); per-tenant symmetric data keys from a KMS; per-message ECDH-ES to a recipient public key.
 
@@ -190,7 +190,7 @@ Two compositions are possible in JOSE: sign the plaintext and then encrypt (a JW
 
 ## ADR-005 Response protection and request-response binding
 
-**Status:** Proposed.
+**Status:** Accepted (2026-12-13). See [`DECISION-LOG.md`](DECISION-LOG.md).
 
 **Context.** v0.1 responses carry no signature, request reference or AAD, and use the request key (V6 in the assessment). The responder needs a way to encrypt to the requester, and the requester needs to know the response is authentic and answers this request.
 
@@ -214,7 +214,7 @@ Two compositions are possible in JOSE: sign the plaintext and then encrypt (a JW
 
 ## ADR-006 Identity and trust model
 
-**Status:** Proposed. Binding mechanism and tenant source partly open (UD-4, UD-5).
+**Status:** Accepted (2026-12-13). See [`DECISION-LOG.md`](DECISION-LOG.md).
 
 **Context.** The assessment asks that token `sub` equal the envelope sender. That is wrong for the most common MCP flow: with a user-delegated token, `sub` is the **user** and the agent is the OAuth **client**. Only for `client_credentials` tokens are subject and client usually the same.
 
@@ -255,7 +255,7 @@ Downstream, the gateway MUST NOT forward the agent's token to tools; MCP forbids
 
 ## ADR-007 Encryption trust boundaries: gateway-terminated and end-to-end
 
-**Status:** Proposed. Whether end-to-end ships in v1.0 or v1.1 is open (UD-3).
+**Status:** Accepted (2026-12-13). See [`DECISION-LOG.md`](DECISION-LOG.md).
 
 | Concern | Gateway-terminated (`mode: "gateway"`) | End-to-end (`mode: "e2e"`) |
 | --- | --- | --- |
@@ -276,7 +276,7 @@ Downstream, the gateway MUST NOT forward the agent's token to tools; MCP forbids
 
 ## ADR-008 MCP and JSON-RPC interoperability
 
-**Status:** Proposed. Legacy MCP scope open (UD-7).
+**Status:** Accepted (2026-12-13). See [`DECISION-LOG.md`](DECISION-LOG.md).
 
 ### Facts that constrain the design (MCP 2026-07-28)
 
@@ -307,7 +307,7 @@ The EMCL header deliberately exposes method and tool name to the gateway (and to
 
 ## ADR-009 Versioning and extensions
 
-**Status:** Proposed.
+**Status:** Accepted (2026-12-13). See [`DECISION-LOG.md`](DECISION-LOG.md).
 
 **Recommendation.**
 
@@ -321,7 +321,7 @@ The EMCL header deliberately exposes method and tool name to the gateway (and to
 
 ## ADR-010 Multi-tenancy
 
-**Status:** Proposed. Deployment model per tenant is a business decision (UD-6).
+**Status:** Accepted (2026-12-13). See [`DECISION-LOG.md`](DECISION-LOG.md).
 
 | Model | Isolation strength | Cost and operations | Failure blast radius |
 | --- | --- | --- | --- |
@@ -342,7 +342,7 @@ The EMCL header deliberately exposes method and tool name to the gateway (and to
 
 ## ADR-011 Replay protection
 
-**Status:** Proposed. Window values open (UD-13).
+**Status:** Accepted (2026-12-13). See [`DECISION-LOG.md`](DECISION-LOG.md).
 
 **Recommendation.** Mandatory 128-bit CSPRNG `jti`; `iat` and `exp` in the signed header; accept only if `iat <= now + 30 s`, `now - iat <= 120 s`, `exp > now` and `exp - iat <= 300 s` (proposed defaults). The replay check runs **after** signature verification (so unauthenticated traffic cannot fill the store or burn another agent's `jti`) and **before** decryption and forwarding. It is an atomic insert-if-absent on `(tnt, iss, jti)` with TTL at least the acceptance window. If the store is unavailable, the request is rejected with a retryable error (fail closed). Retries use a new `jti`. In multi-region deployments, a tenant's replay checks are pinned to a home region or a linearizable store, since asynchronous replication can admit a replay during failover. In end-to-end mode the tool also keeps its own replay check.
 
@@ -350,7 +350,7 @@ The EMCL header deliberately exposes method and tool name to the gateway (and to
 
 ## ADR-012 Separation of EMCL core and gateway
 
-**Status:** Proposed.
+**Status:** Accepted (2026-12-13). See [`DECISION-LOG.md`](DECISION-LOG.md).
 
 **Recommendation.** The core (normative spec and library) covers envelope encoding and decoding, cryptographic operations, header validation, signature verification, request-response binding, version handling, the freshness check and error definitions. The replay *rule* is core; the replay *store* is an interface. Everything that needs deployment state or policy (IdP integration, registries, policy, replay store, tenancy, routing, rate limits, audit, observability, downstream credentials) belongs to the gateway.
 
@@ -366,7 +366,7 @@ The core must work without a gateway because:
 
 ## ADR-013 Error model
 
-**Status:** Proposed. Numeric codes open (UD-9).
+**Status:** Accepted (2026-12-13). See [`DECISION-LOG.md`](DECISION-LOG.md).
 
 **Recommendation.** Errors are JSON-RPC 2.0 error objects. The stable identifier is a string in `error.data.emcl.code` (for example `EMCL_REPLAY`). The numeric `error.code` comes from a proposed EMCL block of -33000 to -33099, which avoids the JSON-RPC reserved range (-32768 to -32000) and MCP's spec-reserved block (-32020 to -32099). Errors detected before the sender is authenticated are returned unsigned and unencrypted, with `id: null` and a coarse code, because nothing in the request is trusted yet. Errors after authentication are sealed to `rpk` and signed like any response. Detailed reasons go to the audit log, never to the caller. HTTP status codes follow MCP (401 with `WWW-Authenticate` for token failures, 403 with `insufficient_scope`).
 
@@ -374,7 +374,7 @@ The core must work without a gateway because:
 
 ## ADR-014 No JSON canonicalization in the signature path
 
-**Status:** Proposed.
+**Status:** Accepted (2026-12-13). See [`DECISION-LOG.md`](DECISION-LOG.md).
 
 **Recommendation.** Signatures cover base64url-encoded bytes (the JWS signing input), never re-serialized JSON. Headers and plaintext must be I-JSON ([RFC 7493](https://www.rfc-editor.org/rfc/rfc7493)): UTF-8, no duplicate member names, integers within ±(2^53 − 1). Comparisons between the header mirror and the decrypted JSON-RPC message are done on parsed values with type-exact rules (a string `"42"` does not equal the number `42`). The gateway forwards the decrypted plaintext bytes unchanged. RFC 8785 JCS is not needed.
 
@@ -382,13 +382,15 @@ The core must work without a gateway because:
 
 ## ADR-015 Algorithm agility without downgrade
 
-**Status:** Proposed.
+**Status:** Accepted (2026-12-13). See [`DECISION-LOG.md`](DECISION-LOG.md).
 
 **Recommendation.** Algorithms are named in the signed header and checked against a per-tenant allow-list before any cryptographic operation. Peers do not negotiate algorithms in-band; a sender picks from what the recipient publishes in metadata. A receiver rejects anything outside its allow-list, including `none`, any `HS*`, `RSA1_5`, `dir`, and any `zip`. A key may be used only with the single algorithm recorded for it in the registry (`alg` on the JWK), which blocks algorithm-confusion attacks. Deprecating an algorithm means removing it from allow-lists after a published notice period. Post-quantum protection is not provided by v1. The planned route is hybrid KEMs via JOSE-HPKE (UD-16).
 
 ---
 
 ## 17. Unresolved decisions
+
+> **2026-12-13:** UD-1, UD-2, UD-8, UD-9 and UD-13 are decided; the rest are adopted as provisional defaults. Outcomes are in [`DECISION-LOG.md`](DECISION-LOG.md). The table below is kept as the original record.
 
 None of these blocks writing the v1 specification text. Each blocks freezing it.
 

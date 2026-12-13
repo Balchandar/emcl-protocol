@@ -1,0 +1,88 @@
+{
+ "Go go1.24.7 standard library (used by go-jose and jwx)": {
+  "aesgcm": {
+   "total": 66,
+   "mismatches": [],
+   "acceptable_accepted": 0,
+   "acceptable_total": 0
+  },
+  "ecdsa": {
+   "total": 262,
+   "mismatches": [],
+   "acceptable_accepted": 0,
+   "acceptable_total": 0
+  },
+  "ed25519": {
+   "total": 210,
+   "mismatches": [],
+   "acceptable_accepted": 29,
+   "acceptable_total": 29
+  }
+ },
+ "OpenJDK 21.0.13.1 SunEC/SunJCE + Tink 1.24.0 (Nimbus uses JCA for ECDSA/AES and Tink for Ed25519; jose4j uses JCA incl. JDK Ed25519)": {
+  "ecdsa": {
+   "total": 262,
+   "mismatches": [],
+   "acceptable_accepted": 0,
+   "acceptable_total": 0
+  },
+  "ed25519": {
+   "total": 210,
+   "mismatches": [],
+   "acceptable_accepted": 29,
+   "acceptable_total": 29
+  },
+  "ed25519_jdk": {
+   "total": 210,
+   "mismatches": [],
+   "acceptable_accepted": 29,
+   "acceptable_total": 29
+  },
+  "aesgcm": {
+   "total": 66,
+   "mismatches": [],
+   "acceptable_accepted": 0,
+   "acceptable_total": 0
+  }
+ },
+ "Node v22.23.5 WebCrypto (used by jose)": {
+  "ecdsa": {
+   "total": 262,
+   "mismatches": [],
+   "acceptable_accepted": 0,
+   "acceptable_total": 0
+  },
+  "ed25519": {
+   "total": 210,
+   "mismatches": [],
+   "acceptable_accepted": 29,
+   "acceptable_total": 29
+  },
+  "aesgcm": {
+   "total": 66,
+   "mismatches": [],
+   "acceptable_accepted": 0,
+   "acceptable_total": 0
+  }
+ },
+ "pyca/cryptography 51.0.1 (used by joserfc and jwcrypto; ES256 path mirrors their R||S length check + DER transcoding)": {
+  "ecdsa": {
+   "total": 262,
+   "mismatches": [],
+   "acceptable_accepted": 0,
+   "acceptable_total": 0
+  },
+  "ed25519": {
+   "total": 210,
+   "mismatches": [],
+   "acceptable_accepted": 29,
+   "acceptable_total": 29
+  },
+  "aesgcm": {
+   "total": 66,
+   "mismatches": [],
+   "acceptable_accepted": 0,
+   "acceptable_total": 0
+  }
+ }
+}
