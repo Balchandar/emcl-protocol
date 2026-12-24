@@ -6,7 +6,7 @@ from Crypto.Hash import HMAC, SHA256
 from keys import aes_key, hmac_key
 
 app = Flask(__name__)
-TOOL_URL = "http://localhost:5001/tool/run"
+TOOL_URL = os.environ.get("EMCL_TOOL_URL", "http://localhost:5001/tool/run")
 CURRENT_KEY_ID = "aes-v1"
 
 def decrypt_params(b64_data, key):
@@ -55,7 +55,7 @@ def emcl_call():
         return jsonify({"error": f"Decryption failed: {str(e)}"}), 400
 
     try:
-        tool_resp = requests.post(TOOL_URL, json=params)
+        tool_resp = requests.post(TOOL_URL, json=params, timeout=10)
         result = tool_resp.json()
     except Exception as e:
         return jsonify({"error": f"Tool call failed: {str(e)}"}), 500

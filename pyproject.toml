@@ -1,0 +1,11 @@
+# Tool configuration only; this repository is not a packaged distribution.
+
+[tool.bandit]
+exclude_dirs = ["tests", ".venv", "venv", "conformance/w30/venv"]
+# B413 flags `import Crypto` because the name once meant the abandoned pycrypto.
+# requirements/runtime.txt pins pycryptodome with hashes, so the namespace is the
+# maintained library (closes gap V15). Revisit when v1 moves to pyca/cryptography.
+skips = ["B413"]
+
+[tool.bandit.assert_used]
+skips = ["*/conformance/*"]

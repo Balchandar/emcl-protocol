@@ -1,0 +1,185 @@
+# W20: tests, SAST, dependency scanning, container image, SBOM.
+# Every third-party action is pinned to a full commit SHA; Dependabot keeps them current.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  test:
+    name: Tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install pinned dependencies (hash-checked)
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --require-hashes --no-deps -r requirements/runtime.txt -r requirements/dev.txt
+      - name: Run tests
+        run: .venv/bin/pytest
+
+  sast:
+    name: SAST (Bandit)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install pinned tools (hash-checked)
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --require-hashes --no-deps -r requirements/dev.txt
+      - name: Bandit (fails on high severity)
+        run: |
+          .venv/bin/bandit -c pyproject.toml -r . --severity-level all --format txt --exit-zero
+          .venv/bin/bandit -c pyproject.toml -r . --severity-level high --quiet
+
+  dependencies:
+    name: Dependency scan
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27" # osv-scanner v2.7.1 needs go >= 1.27.3
+          cache: false
+      - name: Install pinned tools (hash-checked)
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --require-hashes --no-deps -r requirements/dev.txt
+      - name: pip-audit (Python lockfiles)
+        run: |
+          for f in requirements/runtime.txt requirements/dev.txt conformance/w30/requirements.txt; do
+            echo "::group::$f"
+            .venv/bin/pip-audit --strict --disable-pip --require-hashes -r "$f"
+            echo "::endgroup::"
+          done
+      - name: OSV-Scanner (Go, npm, Maven, Python)
+        # Installed through the Go module proxy, so the go.sum checksum database verifies it.
+        run: |
+          go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.7.1
+          "$(go env GOPATH)/bin/osv-scanner" scan source --recursive \
+            -L requirements.txt:requirements/runtime.txt \
+            -L requirements.txt:requirements/dev.txt \
+            .
+
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+
+  container:
+    name: Container image, scan and SBOM
+    runs-on: ubuntu-24.04
+    env:
+      IMAGE: emcl-gateway:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          push: false
+          tags: ${{ env.IMAGE }}
+      - name: Smoke test (runs as non-root, serves requests)
+        run: |
+          test "$(docker run --rm --entrypoint id "$IMAGE" -u)" = "10001"
+          docker run -d --name gw -p 8000:8000 "$IMAGE"
+          for i in $(seq 1 20); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+                   -d '{}' http://127.0.0.1:8000/emcl-call || true)
+            [ "$code" = "400" ] && break
+            sleep 1
+          done
+          docker logs gw
+          test "$code" = "400"
+          docker rm -f gw
+      - name: Create SBOM directory
+        run: mkdir -p sbom
+      - name: SBOM for the image (SPDX)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.IMAGE }}
+          format: spdx-json
+          output-file: sbom/emcl-gateway.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: SBOM for the source tree (CycloneDX)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: .
+          format: cyclonedx-json
+          output-file: sbom/emcl-source.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Vulnerability scan of the image SBOM (fails on fixable high or critical)
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          sbom: sbom/emcl-gateway.spdx.json
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: sbom
+          path: sbom/
+          if-no-files-found: error
+
+  # Single required check for branch protection: passes only when every job above passed
+  # (dependency-review is skipped outside pull requests).
+  ci-ok:
+    name: CI OK
+    if: always()
+    needs: [test, sast, dependencies, dependency-review, container]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check job results
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do
+            case "$r" in success|skipped) ;; *) exit 1 ;; esac
+          done

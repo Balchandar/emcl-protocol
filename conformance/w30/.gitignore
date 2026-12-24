@@ -2,7 +2,6 @@ cases.json
 out/
 venv/
 ts/node_modules/
-ts/package-lock.json
 java/lib/
 java/classes/
 prim/vectors.json
