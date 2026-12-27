@@ -6,14 +6,14 @@
 # Base images are pinned by digest; Python dependencies are installed with
 # --require-hashes from requirements/runtime.txt. Dependabot bumps both.
 
-FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS build
+FROM python:3.15-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a AS build
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 PIP_NO_CACHE_DIR=1
 COPY requirements/runtime.txt /tmp/runtime.txt
 RUN python -m venv /opt/venv \
  && /opt/venv/bin/pip install --require-hashes --no-deps --only-binary=:all: -r /tmp/runtime.txt \
  && /opt/venv/bin/pip uninstall -y pip
 
-FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+FROM python:3.15-slim-trixie@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 LABEL org.opencontainers.image.title="emcl-gateway" \
       org.opencontainers.image.description="EMCL v0.1 reference gateway (demo only, hardcoded keys)" \
       org.opencontainers.image.source="https://github.com/Balchandar/emcl-protocol" \
